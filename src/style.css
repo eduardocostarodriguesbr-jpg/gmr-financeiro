@@ -1828,3 +1828,22 @@ textarea::placeholder {
 .main-footer { flex-wrap: wrap; gap: 10px 20px; }
 .release-info { white-space: nowrap; }
 @media(max-width: 700px) { .session-actions { gap: 6px; } .session-actions > span { max-width: min(110px, 25vw); } }
+.worship-intro, .worship-tools, .worship-accounts, .worship-preview, .worship-result, .worship-pending { padding: 18px; }
+.worship-intro p, .worship-preview p, .worship-result p { margin: 10px 0; line-height: 1.6; }
+.worship-editor { border: 0; margin: 0; padding: 0; min-width: 0; }
+.worship-accounts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.worship-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.worship-tools > span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.worship-grid table { min-width: 1500px; }
+.worship-grid td { vertical-align: top; padding: 12px 8px; }
+.worship-grid th { padding: 12px 8px; }
+.worship-grid input, .worship-grid select { width: 100%; min-width: 120px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--text); }
+.worship-grid [aria-invalid="true"] { border-color: var(--danger); }
+.worship-field-error { display: block; color: var(--danger); white-space: normal; margin-top: 6px; max-width: 210px; }
+.worship-preview { border-top: 1px solid var(--line); }
+.worship-panel > .error { margin: 12px 18px; }
+.worship-pending { border: 1px solid var(--warning); margin: 12px 18px; background: #fff9e8; }
+@media(max-width:700px) { .worship-accounts { grid-template-columns: 1fr; } .worship-preview { padding: 14px; } }
+.worship-grid textarea { width: 210px; min-height: 68px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.worship-intro p, .worship-preview > p, .worship-result p, .worship-pending p { font-size: 13px; line-height: 1.6; }
+.worship-errors { color: var(--danger); font-size: 13px; line-height: 1.6; }

@@ -184,7 +184,7 @@ for (const viewport of [
     await expect(sidebar.locator(".user-card")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Sair/ })).toHaveCount(1);
     await expect(page.locator(".release-info")).toContainText(
-      "Versão 0.1.1 · Atualizado em 26/11/2026",
+      "Versão 0.2.0 · Atualizado em 02/12/2026",
     );
     await expect(
       page.getByRole("button", { name: "Trocar senha", exact: true }),

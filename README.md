@@ -152,3 +152,25 @@ Nenhum comando remoto de migration, commit, push ou deploy é executado pelos te
 ## Identificação da versão
 
 O rodapé autenticado informa a versão do sistema e a data de atualização. A versão vem de `version` e a data de `releaseDate` no `package.json`, incorporadas na compilação pelo Vite. Atualizar esses dois campos ao preparar uma nova versão; a data deve estar no formato YYYY-MM-DD. Assim a data exibida não muda a cada acesso nem usa o relógio do usuário. A versão 0.1.1 tem data de atualização 26/11/2026 e remove a duplicação dos dados de sessão e do botão Sair no menu lateral.
+
+## Lançamentos do Culto — versão 0.2.0
+
+Novo menu para quem possui `movements.create` (inclusive Master): entradas em lote por tabela, colagem de oito colunas do Excel ou importação CSV. O acesso aos ministérios continua restrito pelo usuário. Saídas permanecem em Movimentações; não foram adicionados fechamento físico, cadastro de membros, conciliação bancária, relatórios de culto nem modo offline.
+
+No início do lote, selecionar a conta bancária para PIX e a conta de espécie para dinheiro. Só é obrigatória a conta de uma forma efetivamente usada. A coluna `conta` do CSV significa **ministério**, não conta bancária. Cada destinação é uma linha e gera uma entrada individual.
+
+Campos, nesta ordem: `data;conta;categoria;subcategoria;valor;forma;numero_membro;detalhes`. O sistema oferece o modelo com cabeçalho e BOM UTF-8. Usar CSV UTF-8, separador ponto e vírgula, data DD/MM/AAAA, valor brasileiro (50,00) e forma `pix` ou `dinheiro`. Subcategoria, número do membro e detalhes são opcionais. Na colagem, copiar as oito colunas (com ou sem cabeçalho), incluindo as vazias. Preparar número do membro como texto no Excel para não perder zeros já existentes; o sistema não acrescenta zeros. Identificadores e nomes únicos dos cadastros são aceitos; subcategorias são resolvidas dentro da categoria selecionada.
+
+Até 100 linhas por lote, arquivo de no máximo 1 MB e detalhes de até 1.000 caracteres. Cada valor deve ser positivo e respeitar o limite financeiro existente. A validação compartilhada em `shared/worship.ts` trata tabelas e arquivos; o servidor verifica novamente os cadastros ativos, categoria de Entrada/ambas, vínculo com ministério, subcategoria, tipo da conta e acesso do usuário. Erros são indicados por linha/campo e nenhum lote parcialmente válido é registrado.
+
+O usuário gera a prévia, revisa as entradas e totais separados por forma, corrige/exclui linhas se necessário e confirma. Qualquer edição invalida a prévia anterior. As linhas só são gravadas ao confirmar, na mesma transação que os lançamentos de saldo, auditoria e registro de confirmação. SQL em lote usa um número fixo de instruções, sem uma chamada financeira por linha. Triggers reforçam os cadastros/permissões durante a gravação.
+
+Número do membro fica armazenado separadamente, com até quatro caracteres; os detalhes originais também ficam separados. A descrição final é `Detalhes - Membro 10`, somente `Membro 10` se não houver detalhes, ou categoria/subcategoria se ambos estiverem vazios. A edição convencional de uma entrada do lote preserva membro, origem e forma de recebimento, recompõe os detalhes sem repetir o sufixo e mantém os controles anteriores de saldo e auditoria.
+
+Cada confirmação tem uma chave de reenvio vinculada ao usuário e ao conteúdo. Reenviar a mesma confirmação retorna o resultado anterior sem repetir entradas; conteúdo diferente com a mesma chave é rejeitado. Confirmações concorrentes são cobertas pela mesma transação e chave única. Em caso de resposta perdida, a tela bloqueia mudanças e oferece **Reenviar a mesma confirmação**. Somente a confirmação em andamento fica temporariamente em `sessionStorage`, separada por usuário; é recuperada após atualizar a aba e removida após confirmar o resultado. Não é rascunho offline. Uma nova importação confirmada como novo lote representa uma nova operação; não se deduplicam contribuições apenas por terem dados iguais, pois podem ser legítimas.
+
+### Migration e validação
+
+A versão requer `migrations/0006_worship_batches.sql`: tabela de confirmações, três campos opcionais nas operações e triggers de proteção. Dados anteriores permanecem com os novos campos nulos. Aplicar a migration no ambiente correspondente antes de iniciar o Worker novo; não publicar frontend/Worker novos sem ela. O Worker anterior continua usando as colunas antigas. Os testes aplicam todas as migrations somente em D1 local descartável e verificam também atualização de um banco antigo com saldo e movimento existentes.
+
+`npm test` inclui as verificações anteriores, 8 testes adicionais de importação/validação e cenários de API de lote máximo, recuperação, concorrência, permissões, saldo negativo e falha forçada no meio da gravação, comprovando rollback integral. `npm run test:navigation` inclui os 16 testes anteriores e 8 novos fluxos de culto, com dados fictícios. Para repetir: `npm ci`, `npm test`, `npm run build`, `npm run test:navigation` (Chrome instalado).

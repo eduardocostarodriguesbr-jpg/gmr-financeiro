@@ -1,3 +1,4 @@
+import { WorshipEntries } from "./WorshipEntries";
 import { CategoryFields, MinistryPicker, categoryMatches, EditOperation, AuditPanel } from "./Enhancements";
 import { ErrorBoundary, PageContent } from "./ErrorBoundary";
 import { validatePageResponse } from "./pageContracts";
@@ -58,6 +59,7 @@ const today = () =>
 const labels: Record<string, string> = {
   dashboard: "Visão geral",
   operations: "Movimentações",
+  worship: "Lançamentos do Culto",
   accounts: "Contas financeiras",
   boxes: "Ministérios",
   categories: "Categorias",
@@ -293,6 +295,7 @@ function App() {
     [refresh, setRefresh] = useState(0),
     [search, setSearch] = useState(""),
     [mobile, setMobile] = useState(false),
+    [worshipDirty, setWorshipDirty] = useState(false),
     [filters, setFilters] = useState({
       from: today().slice(0, 7) + "-01",
       to: today(),
@@ -316,7 +319,7 @@ function App() {
           ? "dashboard"
           : can("movements.view")
             ? "operations"
-            : ([
+            : can("movements.create") ? "worship" : ([
                 "accounts",
                 "boxes",
                 "categories",
@@ -372,7 +375,7 @@ function App() {
             setIdentity(result);
             setData([]);
           }
-        } else if (page === "audit") {
+        } else if (page === "audit" || page === "worship") {
           if (valid) setData([]);
         } else if (page === "settings") {
           const r = await api("/settings");
@@ -433,6 +436,7 @@ function App() {
   const nav = [
     { id: "dashboard", icon: LayoutDashboard, permission: "dashboard.view" },
     { id: "operations", icon: ArrowDownLeft, permission: "movements.view" },
+    { id: "worship", icon: Plus, permission: "movements.create" },
     { id: "accounts", icon: Landmark, permission: "accounts.view" },
     { id: "boxes", icon: Layers3, permission: "boxes.view" },
     { id: "categories", icon: Tags, permission: "categories.view" },
@@ -465,6 +469,7 @@ function App() {
       0,
     );
   const go = (p: string) => {
+    if(page === "worship" && p !== page && worshipDirty && !window.confirm("Há linhas ou uma confirmação pendente. Deseja sair desta tela? Linhas ainda não confirmadas não foram registradas.")) return;
     setPage(p);
     setMobile(false);
   };
@@ -505,7 +510,7 @@ function App() {
             ({ id, icon: Icon, permission }, i) =>
               (can(permission) || (id === "users" && can("users.approve"))) && (
                 <React.Fragment key={id}>
-                  {i === 5 && (
+                  {id === "users" && (
                     <span className="nav-label admin-label">ADMINISTRAÇÃO</span>
                   )}
                   <button
@@ -574,6 +579,7 @@ function App() {
                   {
                     dashboard:
                       "Acompanhe os recursos e as movimentações da igreja.",
+                    worship: "Entradas em lote por digitação, colagem do Excel ou CSV.",
                     operations:
                       "Entradas, saídas e saldos de abertura em um só lugar.",
                     accounts:
@@ -866,6 +872,7 @@ function App() {
                   </section>
                 </>
               )}
+              {page === "worship" && <WorshipEntries userId={me.id} onDirtyChange={setWorshipDirty} onView={can("movements.view") ? () => go("operations") : undefined}/>}
               {page === "users" && (
                 <ApprovalPanel
                   rows={data}

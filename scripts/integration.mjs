@@ -1,3 +1,4 @@
+import { verifyWorship } from "./worship-integration.mjs";
 import { verifyHomologation } from "./homologation.mjs";
 import { validatePageResponse } from "../src/pageContracts.ts";
 import { spawn, spawnSync } from "node:child_process";
@@ -670,6 +671,15 @@ try {
     date,
   });
   checks += extraChecks;
+  const worshipChecks = await verifyWorship({
+    request,
+    create,
+    admin,
+    master,
+    base,
+    state,
+  });
+  checks += worshipChecks;
   console.log(
     `OK: ${checks} verificações de API, segurança e integridade financeira. Banco de teste isolado.`,
   );

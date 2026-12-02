@@ -212,13 +212,23 @@ export function EditOperation({
         />
       </label>
       <label className="field">
-        <span>Descrição</span>
-        <input
-          name="description"
-          defaultValue={item.description}
-          required
-          maxLength={4000}
-        />
+        <span>
+          {item.source_batch_id ? "Detalhes (opcional)" : "Descrição"}
+        </span>
+        {item.source_batch_id ? (
+          <textarea
+            name="description"
+            defaultValue={item.contribution_details ?? ""}
+            maxLength={1000}
+          />
+        ) : (
+          <input
+            name="description"
+            defaultValue={item.description}
+            required
+            maxLength={4000}
+          />
+        )}
       </label>
       <label className="field">
         <span>Valor (R$)</span>

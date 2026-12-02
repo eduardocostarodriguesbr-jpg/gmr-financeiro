@@ -1,6 +1,6 @@
 {
   "name": "gmr-financeiro",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "master:provision": "node scripts/provision-master.mjs",
-    "test": "node --test scripts/money.test.mjs scripts/page-contracts.test.mjs && node scripts/migration-upgrade.mjs && node scripts/integration.mjs",
+    "test": "node --test scripts/money.test.mjs scripts/page-contracts.test.mjs scripts/worship.test.mjs && node scripts/migration-upgrade.mjs && node scripts/integration.mjs",
     "check": "tsc --noEmit",
     "preview": "wrangler dev --port 8787",
     "test:navigation": "playwright test"
@@ -30,5 +30,5 @@
     "vite": "^6.0.0",
     "wrangler": "^4.0.0"
   },
-  "releaseDate": "2026-11-26"
+  "releaseDate": "2026-12-02"
 }

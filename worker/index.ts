@@ -1,3 +1,10 @@
+import {
+  validateContributions,
+  contributionDescription,
+  MAX_WORSHIP_ROWS,
+  WORSHIP_FIELDS,
+  type WorshipOptions,
+} from "../shared/worship";
 interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -352,6 +359,265 @@ async function lastAdmin(
   return Number(r?.n ?? 0);
 }
 
+async function worshipOptions(
+  db: D1Database,
+  u: User,
+): Promise<WorshipOptions> {
+  const bp: any[] = [];
+  const condition = scopeClause(u, "id", bp);
+  const [accounts, ministries, categories, subs] = await Promise.all([
+    db
+      .prepare(
+        "SELECT id,name,type,active FROM financial_accounts WHERE active=1 ORDER BY name",
+      )
+      .all<Row>(),
+    db
+      .prepare(
+        "SELECT id,name,active FROM boxes WHERE active=1 AND " +
+          condition +
+          " ORDER BY name",
+      )
+      .bind(...bp)
+      .all<Row>(),
+    db
+      .prepare(
+        "SELECT c.id,c.name,c.active,c.movement_type,c.all_boxes,(SELECT json_group_array(box_id) FROM category_boxes WHERE category_id=c.id) AS box_ids FROM categories c WHERE c.active=1 ORDER BY c.name",
+      )
+      .all<Row>(),
+    db
+      .prepare(
+        "SELECT id,name,active,category_id FROM subcategories WHERE active=1 ORDER BY name",
+      )
+      .all<Row>(),
+  ]);
+  const ids = new Set(ministries.results.map((b) => b.id));
+  const cats: Row[] = categories.results
+    .map((c): Row => ({
+      ...c,
+      box_ids: JSON.parse(c.box_ids).filter((id: string) => ids.has(id)),
+    }))
+    .filter((c) => c.all_boxes || c.box_ids.length);
+  const catIds = new Set(cats.map((c) => c.id));
+  return {
+    accounts: accounts.results,
+    ministries: ministries.results,
+    categories: cats,
+    subcategories: subs.results.filter((s) => catIds.has(s.category_id)),
+  } as WorshipOptions;
+}
+async function worshipPreview(db: D1Database, u: User, b: Row, req: Request) {
+  for (const key of ["bank_account_id", "cash_account_id"])
+    if (b[key] != null && (typeof b[key] !== "string" || b[key].length > 128))
+      fail("Conta de recebimento inválida.");
+  if (
+    !Array.isArray(b.rows) ||
+    !b.rows.length ||
+    b.rows.length > MAX_WORSHIP_ROWS
+  )
+    fail(`Inclua de 1 a ${MAX_WORSHIP_ROWS} linhas por lote.`);
+  const options = await worshipOptions(db, u);
+  const checks = validateContributions(
+    b.rows,
+    options,
+    typeof b.bank_account_id === "string" ? b.bank_account_id : "",
+    typeof b.cash_account_id === "string" ? b.cash_account_id : "",
+  );
+  const entries = checks.flatMap((c) => (c.entry ? [c.entry] : []));
+  const totals = { count: entries.length, pix: 0, cash: 0, total: 0 };
+  for (const e of entries) {
+    totals[e.payment_method] += e.amount_cents;
+    totals.total += e.amount_cents;
+  }
+  const valid = entries.length === checks.length;
+  const warnings: string[] = [];
+  if (valid) {
+    const amounts = (
+      await db
+        .prepare(
+          "SELECT account_id,box_id,SUM(amount_cents) AS amount FROM postings WHERE account_id IN (?,?) GROUP BY account_id,box_id",
+        )
+        .bind(b.bank_account_id || null, b.cash_account_id || null)
+        .all<Row>()
+    ).results;
+    const grouped = new Map<
+      string,
+      { account: string; box: string; amount: number }
+    >();
+    for (const e of entries) {
+      const key = e.account_id + ":" + e.box_id;
+      const value = grouped.get(key) ?? {
+        account: e.account_id,
+        box: e.box_id,
+        amount: 0,
+      };
+      value.amount += e.amount_cents;
+      grouped.set(key, value);
+    }
+    for (const group of grouped.values()) {
+      const position = amounts
+        .filter((p) => p.account_id === group.account && p.box_id === group.box)
+        .reduce((n, p) => n + Number(p.amount), 0);
+      const current = amounts
+        .filter((p) => p.account_id === group.account)
+        .reduce((n, p) => n + Number(p.amount), 0);
+      const incoming = entries
+        .filter((e) => e.account_id === group.account)
+        .reduce((n, e) => n + e.amount_cents, 0);
+      if (position + group.amount < 0 || current + incoming < 0) {
+        warnings.push(
+          "Há saldo que continuará negativo na conta/ministério selecionado. Confira e confirme o aviso antes de registrar.",
+        );
+        break;
+      }
+    }
+  }
+  const token = valid
+    ? await digest(
+        "worship-v1|" +
+          JSON.stringify({ user: u.id, entries, warnings }) +
+          "|" +
+          (await digest(req.headers.get("Cookie") ?? "")),
+      )
+    : null;
+  return { valid, checks, totals, warnings, preview_token: token };
+}
+async function worshipCommit(db: D1Database, u: User, b: Row, req: Request) {
+  const key = b.idempotency_key;
+  if (
+    typeof key !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)
+  )
+    fail("Identificação do lote inválida.");
+  if (
+    !Array.isArray(b.rows) ||
+    !b.rows.length ||
+    b.rows.length > MAX_WORSHIP_ROWS
+  )
+    fail(`Inclua de 1 a ${MAX_WORSHIP_ROWS} linhas por lote.`);
+  const requestHash = await digest(
+    JSON.stringify({
+      bank: b.bank_account_id ?? "",
+      cash: b.cash_account_id ?? "",
+      rows: b.rows.map((r: Row) => WORSHIP_FIELDS.map((f) => r?.[f] ?? "")),
+    }),
+  );
+  const replay = async () => {
+    const existing = await db
+      .prepare(
+        "SELECT user_id,request_hash,result_json FROM worship_batches WHERE id=?",
+      )
+      .bind(key)
+      .first<Row>();
+    if (!existing) return null;
+    if (existing.user_id !== u.id || existing.request_hash !== requestHash)
+      return json(
+        {
+          error:
+            "Esta identificação já foi usada por outro lote. Nenhuma nova entrada foi registrada.",
+          code: "IDEMPOTENCY_CONFLICT",
+        },
+        409,
+      );
+    const result = JSON.parse(existing.result_json);
+    for (const box of result.box_ids) needBox(u, box);
+    return json({ ...result, replayed: true });
+  };
+  const prior = await replay();
+  if (prior) return prior;
+  const preview = await worshipPreview(db, u, b, req);
+  if (!preview.valid)
+    return json(
+      {
+        error: "Revise as linhas indicadas antes de confirmar.",
+        code: "VALIDATION_FAILED",
+        validation: preview,
+      },
+      422,
+    );
+  if (
+    typeof b.preview_token !== "string" ||
+    b.preview_token !== preview.preview_token ||
+    (preview.warnings.length && b.confirm_negative !== true)
+  )
+    return json(
+      {
+        error:
+          "A prévia precisa ser refeita ou o aviso de saldo negativo confirmado. Nenhuma entrada foi registrada.",
+        code: "REVIEW_REQUIRED",
+        validation: preview,
+      },
+      409,
+    );
+  const at = now();
+  const records = preview.checks.map((c) => ({
+    ...c.entry!,
+    id: uid(),
+    post_id: uid(),
+    audit_id: uid(),
+    type: "income",
+    status: "effective",
+    source_batch_id: key,
+  }));
+  const result = {
+    batch_id: key,
+    count: records.length,
+    totals: preview.totals,
+    operation_ids: records.map((r) => r.id),
+    box_ids: [...new Set(records.map((r) => r.box_id))],
+    created_at: at,
+  };
+  const payload = JSON.stringify(records);
+  try {
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO worship_batches(id,user_id,session_version,request_hash,result_json,created_at) VALUES (?,?,?,?,?,?)",
+        )
+        .bind(
+          key,
+          u.id,
+          u.session_version,
+          requestHash,
+          JSON.stringify(result),
+          at,
+        ),
+      db
+        .prepare(
+          `WITH base AS (SELECT COALESCE(MAX(number),0) AS n FROM operations) INSERT INTO operations(id,number,type,movement_date,description,status,account_id,box_id,category_id,subcategory_id,amount_cents,payment_method,created_by,created_at,member_number,contribution_details,source_batch_id) SELECT json_extract(e.value,'$.id'),base.n+CAST(e.key AS INTEGER)+1,'income',json_extract(e.value,'$.movement_date'),json_extract(e.value,'$.description'),'effective',json_extract(e.value,'$.account_id'),json_extract(e.value,'$.box_id'),json_extract(e.value,'$.category_id'),json_extract(e.value,'$.subcategory_id'),json_extract(e.value,'$.amount_cents'),json_extract(e.value,'$.payment_method'),?,?,json_extract(e.value,'$.member_number'),json_extract(e.value,'$.contribution_details'),? FROM json_each(?) e CROSS JOIN base`,
+        )
+        .bind(u.id, at, key, payload),
+      db
+        .prepare(
+          "INSERT INTO postings(id,operation_id,account_id,box_id,amount_cents,created_at) SELECT json_extract(value,'$.post_id'),json_extract(value,'$.id'),json_extract(value,'$.account_id'),json_extract(value,'$.box_id'),json_extract(value,'$.amount_cents'),? FROM json_each(?)",
+        )
+        .bind(at, payload),
+      db
+        .prepare(
+          "INSERT INTO audit(id,user_id,actor_master,action,entity,record_id,before_json,after_json,created_at) SELECT json_extract(value,'$.audit_id'),?,?,'create','operation',json_extract(value,'$.id'),NULL,json_remove(value,'$.post_id','$.audit_id'),? FROM json_each(?)",
+        )
+        .bind(u.id, u.is_master, at, payload),
+    ]);
+  } catch (error) {
+    const duplicate = await replay();
+    if (duplicate) return duplicate;
+    if (
+      /BATCH_RULE_CHANGED|BATCH_ACCESS_CHANGED|ACCOUNT_INACTIVE|BOX_INACTIVE/.test(
+        String(error),
+      )
+    )
+      return json(
+        {
+          error:
+            "Os cadastros ou o acesso mudaram. Gere uma nova prévia. O lote não foi registrado.",
+          code: "REVIEW_REQUIRED",
+        },
+        409,
+      );
+    throw error;
+  }
+  return json({ ...result, replayed: false }, 201);
+}
+
 async function handle(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url),
     path = url.pathname,
@@ -551,6 +817,19 @@ async function handle(req: Request, env: Env): Promise<Response> {
   }
   if (u.must_change)
     fail("Troque sua senha temporária antes de continuar.", 403);
+  if (path === "/api/worship/options" && method === "GET") {
+    need(u, "movements.create");
+    return json(await worshipOptions(db, u));
+  }
+  if (
+    ["/api/worship/preview", "/api/worship/commit"].includes(path) &&
+    method === "POST"
+  ) {
+    need(u, "movements.create");
+    const body = await readBody(req, 262144);
+    if (path.endsWith("/commit")) return worshipCommit(db, u, body, req);
+    return json(await worshipPreview(db, u, body, req));
+  }
   if (path === "/api/institution") {
     const previous = JSON.parse(
       (await db
@@ -1254,7 +1533,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       cond.push(scopeClause(u, "o.box_id", params));
       const rows = await db
         .prepare(
-          `SELECT o.version,o.id,o.number,o.type,o.movement_date,o.description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
+          `SELECT o.member_number,o.contribution_details,o.source_batch_id,o.version,o.id,o.number,o.type,o.movement_date,o.description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
         )
         .bind(...params)
         .all();
@@ -1390,7 +1669,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
           );
       const amount = cents(b.amount_cents),
         movementDate = date(b.movement_date),
-        description = text(b.description, "Descrição"),
+        details = text(b.description, "Descrição", !!before.source_batch_id),
         reason = text(b.reason, "Motivo da correção");
       const category = await active(
         db,
@@ -1399,6 +1678,9 @@ async function handle(req: Request, env: Env): Promise<Response> {
         "Categoria",
       );
       await categoryRule(db, category, before.type, before.box_id);
+      let subName = "";
+      if (before.source_batch_id && details.length > 1000)
+        fail("Use no máximo 1.000 caracteres nos detalhes.");
       if (b.subcategory_id) {
         const sub = await active(
           db,
@@ -1406,13 +1688,21 @@ async function handle(req: Request, env: Env): Promise<Response> {
           b.subcategory_id,
           "Subcategoria",
         );
+        subName = sub.name;
         if (sub.category_id !== category.id)
           fail("A subcategoria não pertence à categoria selecionada.");
       }
+      const description = before.source_batch_id
+        ? contributionDescription(
+            details,
+            before.member_number,
+            category.name + (subName ? " / " + subName : ""),
+          )
+        : details;
       const method =
         before.type === "expense"
           ? (b.payment_method ?? before.payment_method)
-          : null;
+          : before.payment_method;
       if (
         before.type === "expense" &&
         !["cash", "pix", "credit", "debit"].includes(method)
@@ -1462,6 +1752,9 @@ async function handle(req: Request, env: Env): Promise<Response> {
             "amount_cents",
             "payment_method",
             "version",
+            "member_number",
+            "contribution_details",
+            "source_batch_id",
           ].map((k) => [k, row[k]]),
         );
       const after = {
@@ -1473,11 +1766,14 @@ async function handle(req: Request, env: Env): Promise<Response> {
         amount_cents: amount,
         payment_method: method,
         version: before.version + 1,
+        contribution_details: before.source_batch_id
+          ? details
+          : before.contribution_details,
       };
       const statements = [
         db
           .prepare(
-            "UPDATE operations SET movement_date=?,description=?,category_id=?,subcategory_id=?,amount_cents=?,payment_method=?,version=CASE WHEN version=? THEN version+1 ELSE -1 END WHERE id=?",
+            "UPDATE operations SET movement_date=?,description=?,category_id=?,subcategory_id=?,amount_cents=?,payment_method=?,contribution_details=?,version=CASE WHEN version=? THEN version+1 ELSE -1 END WHERE id=?",
           )
           .bind(
             movementDate,
@@ -1486,6 +1782,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
             b.subcategory_id || null,
             amount,
             method,
+            after.contribution_details ?? null,
             b.version,
             id,
           ),
