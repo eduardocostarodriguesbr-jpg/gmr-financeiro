@@ -1,3 +1,4 @@
+import { MemberCombo } from "./MemberCombo";
 import React, { useEffect, useRef, useState } from "react";
 import {
   blankContribution,
@@ -71,6 +72,7 @@ const emptyOptions: WorshipOptions = {
   ministries: [],
   categories: [],
   subcategories: [],
+  members: [],
 };
 const storageKey = (id: string) => "gmr:worship:pending:" + id;
 function restore(id: string): Pending | null {
@@ -93,7 +95,7 @@ const fieldLabel: Record<string, string> = {
   subcategory: "Subcategoria",
   value: "Valor (R$)",
   method: "Forma",
-  member: "Número do membro",
+  member: "Membro (ID — nome)",
   details: "Detalhes",
 };
 export function WorshipEntries({
@@ -467,7 +469,7 @@ export function WorshipEntries({
           />
           <span>
             Colunas: data; conta (ministério); categoria; subcategoria; valor;
-            forma; numero_membro; detalhes
+            forma; numero_membro (ID cadastrado, opcional); detalhes
           </span>
         </div>
         <div
@@ -538,7 +540,17 @@ export function WorshipEntries({
                           ))}
                         </select>
                       );
-                    } else if (field === "method")
+                    } else if (field === "member")
+                      input = (
+                        <MemberCombo
+                          value={row.member}
+                          members={options.members}
+                          label={label}
+                          invalid={!!validation}
+                          onChange={(value) => edit(index, field, value)}
+                        />
+                      );
+                    else if (field === "method")
                       input = (
                         <select
                           aria-label={label}

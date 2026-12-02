@@ -1,3 +1,4 @@
+import { verifyMembers } from "./members-integration.mjs";
 import { verifyWorship } from "./worship-integration.mjs";
 import { verifyHomologation } from "./homologation.mjs";
 import { validatePageResponse } from "../src/pageContracts.ts";
@@ -680,6 +681,14 @@ try {
     state,
   });
   checks += worshipChecks;
+  const memberChecks = await verifyMembers({
+    request,
+    create,
+    admin,
+    base,
+    state,
+  });
+  checks += memberChecks;
   console.log(
     `OK: ${checks} verificações de API, segurança e integridade financeira. Banco de teste isolado.`,
   );

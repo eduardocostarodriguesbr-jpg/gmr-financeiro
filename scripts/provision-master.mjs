@@ -105,6 +105,8 @@ export async function provisionMaster({
     "boxes.create",
     "boxes.edit",
     "boxes.deactivate",
+    "members.view",
+    "members.manage",
     "categories.view",
     "categories.create",
     "categories.edit",

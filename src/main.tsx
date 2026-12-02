@@ -1,3 +1,4 @@
+import { MembersManager } from "./MembersManager";
 import { WorshipEntries } from "./WorshipEntries";
 import { CategoryFields, MinistryPicker, categoryMatches, EditOperation, AuditPanel } from "./Enhancements";
 import { ErrorBoundary, PageContent } from "./ErrorBoundary";
@@ -64,6 +65,7 @@ const labels: Record<string, string> = {
   boxes: "Ministérios",
   categories: "Categorias",
   users: "Usuários",
+  members: "Membros",
   profiles: "Perfis de acesso",
   audit: "Histórico de atividades",
   settings: "Configurações",
@@ -319,7 +321,8 @@ function App() {
           ? "dashboard"
           : can("movements.view")
             ? "operations"
-            : can("movements.create") ? "worship" : ([
+            : can("movements.create") ? "worship" : can("members.manage") ? "members" : ([
+                "members",
                 "accounts",
                 "boxes",
                 "categories",
@@ -375,7 +378,7 @@ function App() {
             setIdentity(result);
             setData([]);
           }
-        } else if (page === "audit" || page === "worship") {
+        } else if (page === "audit" || page === "worship" || page === "members") {
           if (valid) setData([]);
         } else if (page === "settings") {
           const r = await api("/settings");
@@ -440,6 +443,7 @@ function App() {
     { id: "accounts", icon: Landmark, permission: "accounts.view" },
     { id: "boxes", icon: Layers3, permission: "boxes.view" },
     { id: "categories", icon: Tags, permission: "categories.view" },
+    { id: "members", icon: Users, permission: "members.view" },
     { id: "users", icon: Users, permission: "users.view" },
     { id: "profiles", icon: ShieldCheck, permission: "profiles.view" },
     { id: "audit", icon: History, permission: "audit.view" },
@@ -508,7 +512,7 @@ function App() {
         <nav>
           {nav.map(
             ({ id, icon: Icon, permission }, i) =>
-              (can(permission) || (id === "users" && can("users.approve"))) && (
+              (can(permission) || (id === "users" && can("users.approve")) || (id === "members" && can("members.manage"))) && (
                 <React.Fragment key={id}>
                   {id === "users" && (
                     <span className="nav-label admin-label">ADMINISTRAÇÃO</span>
@@ -588,6 +592,7 @@ function App() {
                     categories:
                       "Classificações para entender cada entrada e saída.",
                     users: "Acessos individuais para a equipe.",
+                    members: "ID e nome dos membros para identificar as contribuições.",
                     profiles: "Defina o que cada pessoa pode fazer.",
                     audit: "Rastreabilidade das ações dos usuários.",
                     settings: "Regras de aprovação dos saldos de abertura.",
@@ -872,6 +877,7 @@ function App() {
                   </section>
                 </>
               )}
+              {page === "members" && <MembersManager canManage={can("members.manage")}/>}
               {page === "worship" && <WorshipEntries userId={me.id} onDirtyChange={setWorshipDirty} onView={can("movements.view") ? () => go("operations") : undefined}/>}
               {page === "users" && (
                 <ApprovalPanel

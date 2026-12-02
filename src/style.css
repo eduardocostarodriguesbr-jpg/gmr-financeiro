@@ -1847,3 +1847,11 @@ textarea::placeholder {
 .worship-grid textarea { width: 210px; min-height: 68px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
 .worship-intro p, .worship-preview > p, .worship-result p, .worship-pending p { font-size: 13px; line-height: 1.6; }
 .worship-errors { color: var(--danger); font-size: 13px; line-height: 1.6; }
+.members-toolbar, .members-import { padding: 18px; }
+.members-toolbar p { font-size: 13px; margin: 10px 0; line-height: 1.6; }
+.members-form { display: grid; grid-template-columns: 140px 1fr; gap: 16px; margin-top: 20px; padding: 18px; border: 1px solid var(--line); border-radius: 8px; }
+.members-form .heading-actions { grid-column: 1/-1; }
+.members-import { margin-top: 20px; border: 1px solid var(--line); border-radius: 8px; }
+.worship-grid td:nth-child(8) input { min-width: 220px; }
+@media(max-width:700px) { .members-form { grid-template-columns:1fr; } .members-toolbar .heading-actions { flex-wrap:wrap; } }
+.members-import > button { margin: 8px 10px 4px 0; }

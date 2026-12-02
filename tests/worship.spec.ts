@@ -6,6 +6,11 @@ import {
   type WorshipOptions,
 } from "../shared/worship";
 const options: WorshipOptions = {
+  members: [
+    { id: "10", name: "Pessoa 10", active: 1, version: 0 },
+    { id: "0010", name: "Pessoa 0010", active: 1, version: 0 },
+    { id: "2", name: "Pessoa 2", active: 1, version: 0 },
+  ],
   accounts: [
     { id: "bank", name: "Banco do culto", active: 1, type: "bank" },
     { id: "cash", name: "Dinheiro do culto", active: 1, type: "cash" },
@@ -179,7 +184,7 @@ test("digitação em tabela, TAB, prévia e confirmação explícita", async ({
     page.getByLabel("Linha 1: Ministério", { exact: true }),
   ).toBeFocused();
   await page
-    .getByLabel("Linha 1: Número do membro", { exact: true })
+    .getByLabel("Linha 1: Membro (ID — nome)", { exact: true })
     .fill("0010");
   await page
     .getByLabel("Linha 1: Detalhes", { exact: true })
@@ -194,7 +199,9 @@ test("digitação em tabela, TAB, prévia e confirmação explícita", async ({
     page.getByRole("region", { name: "Prévia dos lançamentos" }),
   ).toContainText("R$ 60,00");
   await expect(
-    page.getByText("Oferta especial - Membro 0010", { exact: true }),
+    page.getByText("Oferta especial - Membro 0010 — Pessoa 0010", {
+      exact: true,
+    }),
   ).toBeVisible();
   expect(commits).toHaveLength(0);
   await page.locator(".worship-grid").evaluate((el) => (el.scrollLeft = 0));
@@ -231,13 +238,15 @@ test("CSV identifica linha e campo inválidos, permite corrigir e excluir antes 
   });
   await page.getByRole("button", { name: "Validar e revisar prévia" }).click();
   await expect(
-    page.getByLabel("Linha 2: Número do membro", { exact: true }),
+    page.getByLabel("Linha 2: Membro (ID — nome)", { exact: true }),
   ).toHaveAttribute("aria-invalid", "true");
   await expect(
     page.getByRole("button", { name: /Confirmar e registrar/ }),
   ).toHaveCount(0);
   expect(commits).toHaveLength(0);
-  await page.getByLabel("Linha 2: Número do membro", { exact: true }).fill("2");
+  await page
+    .getByLabel("Linha 2: Membro (ID — nome)", { exact: true })
+    .fill("2");
   await page
     .getByRole("button", { name: "Excluir linha 1", exact: true })
     .click();
@@ -393,4 +402,54 @@ test("tabela no celular rola horizontalmente sem alargar a página", async ({
     path: info.outputPath("culto-celular.png"),
     fullPage: true,
   });
+});
+
+test("combo de membro mostra ID e nome, aceita busca e Não informado", async ({
+  page,
+}, info) => {
+  const { commits } = await setup(page);
+  await account(page);
+  await row(page);
+  const combo = page.getByRole("combobox", {
+    name: "Linha 1: Membro (ID — nome)",
+    exact: true,
+  });
+  await expect(combo).toHaveValue("Não informado");
+  await combo.fill("0010 — Pessoa 0010");
+  await page.getByLabel("Linha 1: Valor (R$)", { exact: true }).focus();
+  await expect(combo).toHaveValue("0010 — Pessoa 0010");
+  await page.getByRole("button", { name: "Validar e revisar prévia" }).click();
+  await expect(
+    page.getByText("Membro 0010 — Pessoa 0010", { exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: info.outputPath("combo-membro.png"),
+    fullPage: true,
+  });
+  await combo.fill("");
+  await page.getByLabel("Linha 1: Valor (R$)", { exact: true }).focus();
+  await expect(combo).toHaveValue("Não informado");
+  await page.getByRole("button", { name: "Validar e revisar prévia" }).click();
+  await expect(
+    page.getByText("Membro 0010 — Pessoa 0010", { exact: true }),
+  ).toHaveCount(0);
+  expect(commits).toHaveLength(0);
+});
+test("ID de membro inexistente não vira Não informado silenciosamente", async ({
+  page,
+}) => {
+  await setup(page);
+  await account(page);
+  await row(page);
+  await page
+    .getByLabel("Linha 1: Membro (ID — nome)", { exact: true })
+    .fill("9999");
+  await page.getByRole("button", { name: "Validar e revisar prévia" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Membro não cadastrado ou inativo",
+  );
+  await expect(
+    page.getByRole("button", { name: "Confirmar e registrar 1 entrada" }),
+  ).toHaveCount(0);
 });

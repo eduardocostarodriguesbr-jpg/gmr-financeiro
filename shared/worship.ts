@@ -1,3 +1,8 @@
+import {
+  isUninformedMember,
+  resolveMember,
+  type Member,
+} from "./memberData.ts";
 import { parseCents } from "../src/money.ts";
 export const MAX_WORSHIP_ROWS = 100;
 export const WORSHIP_FIELDS = [
@@ -27,6 +32,7 @@ export type WorshipOptions = {
   ministries: Reference[];
   categories: Reference[];
   subcategories: Reference[];
+  members: Member[];
 };
 export type NormalizedContribution = {
   movement_date: string;
@@ -41,6 +47,8 @@ export type NormalizedContribution = {
   amount_cents: number;
   payment_method: "pix" | "cash";
   member_number: string | null;
+  member_id: string | null;
+  member_name: string | null;
   contribution_details: string;
   description: string;
 };
@@ -63,10 +71,15 @@ export function contributionDescription(
   details: string,
   member: string | null,
   fallback: string,
+  memberName?: string | null,
 ) {
   return (
-    [details, member ? "Membro " + member : ""].filter(Boolean).join(" - ") ||
-    fallback
+    [
+      details,
+      member ? "Membro " + member + (memberName ? " — " + memberName : "") : "",
+    ]
+      .filter(Boolean)
+      .join(" - ") || fallback
   );
 }
 export function contributionDate(value: string): string | null {
@@ -164,8 +177,10 @@ export function validateContributions(
         method === "pix"
           ? "Selecione uma conta bancária ativa para PIX no início do lote."
           : "Selecione uma conta de espécie ativa no início do lote.";
-    if (Array.from(raw.member).length > 4)
-      errors.member = "Use no máximo 4 caracteres, sem acrescentar zeros.";
+    const member = resolveMember(raw.member, options.members);
+    if (!isUninformedMember(raw.member) && !member)
+      errors.member =
+        "Membro não cadastrado ou inativo. Selecione o ID e nome ou Não informado.";
     if (raw.details.length > 1000)
       errors.details = "Use no máximo 1.000 caracteres nos detalhes.";
     const result: WorshipValidation = { line: index + 1, errors };
@@ -189,12 +204,15 @@ export function validateContributions(
         subcategory_name: sub?.name ?? null,
         amount_cents: amount,
         payment_method: method,
-        member_number: raw.member || null,
+        member_number: member?.id ?? null,
+        member_id: member?.id ?? null,
+        member_name: member?.name ?? null,
         contribution_details: raw.details,
         description: contributionDescription(
           raw.details,
-          raw.member || null,
+          member?.id ?? null,
           category.name + (sub ? " / " + sub.name : ""),
+          member?.name ?? null,
         ),
       };
     }
@@ -202,7 +220,11 @@ export function validateContributions(
   });
 }
 // Quoted fields, semicolons/tabs inside quotes, embedded newlines, escaped quotes and BOM.
-export function parseDelimited(input: string, delimiter: string): string[][] {
+export function parseDelimited(
+  input: string,
+  delimiter: string,
+  maxRows = MAX_WORSHIP_ROWS,
+): string[][] {
   if (input.length > 1_048_576)
     throw new Error("O arquivo ou a colagem excede 1 MB.");
   const text = input.replace(/^\uFEFF/, ""),
@@ -220,8 +242,8 @@ export function parseDelimited(input: string, delimiter: string): string[][] {
     finishCell();
     if (row.some((v) => v.trim() !== "")) rows.push(row);
     row = [];
-    if (rows.length > MAX_WORSHIP_ROWS + 1)
-      throw new Error(`O limite é de ${MAX_WORSHIP_ROWS} linhas por lote.`);
+    if (rows.length > maxRows + 1)
+      throw new Error(`O limite é de ${maxRows} linhas por lote.`);
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];

@@ -1,3 +1,5 @@
+import { normalizeMember, memberKey, type Member } from "../shared/memberData";
+import { validateMemberImport, MAX_MEMBER_IMPORT } from "../shared/members";
 import {
   validateContributions,
   contributionDescription,
@@ -26,6 +28,7 @@ const AREAS: Record<string, string[]> = {
   accounts: ["view", "create", "edit", "deactivate"],
   boxes: ["view", "create", "edit", "deactivate"],
   categories: ["view", "create", "edit", "deactivate"],
+  members: ["view", "manage"],
   users: ["view", "manage", "approve"],
   institution: ["manage"],
   profiles: ["view", "manage"],
@@ -74,7 +77,7 @@ function allowed(u: User, p: string) {
   if (u.is_master) return true;
   if (
     u.box_scope != null &&
-    /^(users|profiles|institution|accounts|boxes|categories|opening|adjustments)\.(?!view$)/.test(
+    /^(users|profiles|institution|accounts|boxes|categories|members|opening|adjustments)\.(?!view$)/.test(
       p,
     )
   )
@@ -365,7 +368,7 @@ async function worshipOptions(
 ): Promise<WorshipOptions> {
   const bp: any[] = [];
   const condition = scopeClause(u, "id", bp);
-  const [accounts, ministries, categories, subs] = await Promise.all([
+  const [accounts, ministries, categories, subs, members] = await Promise.all([
     db
       .prepare(
         "SELECT id,name,type,active FROM financial_accounts WHERE active=1 ORDER BY name",
@@ -389,6 +392,11 @@ async function worshipOptions(
         "SELECT id,name,active,category_id FROM subcategories WHERE active=1 ORDER BY name",
       )
       .all<Row>(),
+    db
+      .prepare(
+        "SELECT id,name,active,version FROM members WHERE active=1 ORDER BY name,id",
+      )
+      .all<Row>(),
   ]);
   const ids = new Set(ministries.results.map((b) => b.id));
   const cats: Row[] = categories.results
@@ -400,6 +408,7 @@ async function worshipOptions(
   const catIds = new Set(cats.map((c) => c.id));
   return {
     accounts: accounts.results,
+    members: members.results,
     ministries: ministries.results,
     categories: cats,
     subcategories: subs.results.filter((s) => catIds.has(s.category_id)),
@@ -583,7 +592,7 @@ async function worshipCommit(db: D1Database, u: User, b: Row, req: Request) {
         ),
       db
         .prepare(
-          `WITH base AS (SELECT COALESCE(MAX(number),0) AS n FROM operations) INSERT INTO operations(id,number,type,movement_date,description,status,account_id,box_id,category_id,subcategory_id,amount_cents,payment_method,created_by,created_at,member_number,contribution_details,source_batch_id) SELECT json_extract(e.value,'$.id'),base.n+CAST(e.key AS INTEGER)+1,'income',json_extract(e.value,'$.movement_date'),json_extract(e.value,'$.description'),'effective',json_extract(e.value,'$.account_id'),json_extract(e.value,'$.box_id'),json_extract(e.value,'$.category_id'),json_extract(e.value,'$.subcategory_id'),json_extract(e.value,'$.amount_cents'),json_extract(e.value,'$.payment_method'),?,?,json_extract(e.value,'$.member_number'),json_extract(e.value,'$.contribution_details'),? FROM json_each(?) e CROSS JOIN base`,
+          `WITH base AS (SELECT COALESCE(MAX(number),0) AS n FROM operations) INSERT INTO operations(id,number,type,movement_date,description,status,account_id,box_id,category_id,subcategory_id,amount_cents,payment_method,created_by,created_at,member_number,contribution_details,source_batch_id,member_id,member_name) SELECT json_extract(e.value,'$.id'),base.n+CAST(e.key AS INTEGER)+1,'income',json_extract(e.value,'$.movement_date'),json_extract(e.value,'$.description'),'effective',json_extract(e.value,'$.account_id'),json_extract(e.value,'$.box_id'),json_extract(e.value,'$.category_id'),json_extract(e.value,'$.subcategory_id'),json_extract(e.value,'$.amount_cents'),json_extract(e.value,'$.payment_method'),?,?,json_extract(e.value,'$.member_number'),json_extract(e.value,'$.contribution_details'),?,json_extract(e.value,'$.member_id'),json_extract(e.value,'$.member_name') FROM json_each(?) e CROSS JOIN base`,
         )
         .bind(u.id, at, key, payload),
       db
@@ -601,7 +610,7 @@ async function worshipCommit(db: D1Database, u: User, b: Row, req: Request) {
     const duplicate = await replay();
     if (duplicate) return duplicate;
     if (
-      /BATCH_RULE_CHANGED|BATCH_ACCESS_CHANGED|ACCOUNT_INACTIVE|BOX_INACTIVE/.test(
+      /BATCH_RULE_CHANGED|BATCH_MEMBER_CHANGED|BATCH_ACCESS_CHANGED|ACCOUNT_INACTIVE|BOX_INACTIVE/.test(
         String(error),
       )
     )
@@ -614,6 +623,151 @@ async function worshipCommit(db: D1Database, u: User, b: Row, req: Request) {
         409,
       );
     throw error;
+  }
+  return json({ ...result, replayed: false }, 201);
+}
+
+async function membersPreview(db: D1Database, u: User, b: Row, req: Request) {
+  if (
+    !Array.isArray(b.rows) ||
+    !b.rows.length ||
+    b.rows.length > MAX_MEMBER_IMPORT
+  )
+    fail(`Inclua de 1 a ${MAX_MEMBER_IMPORT} membros por importação.`);
+  const current = (
+    await db
+      .prepare("SELECT id,name,active,version FROM members ORDER BY name,id")
+      .all<Row>()
+  ).results as Member[];
+  const checks = validateMemberImport(
+    b.rows,
+    current,
+    b.allow_updates === true,
+  );
+  const valid = checks.every((c) => !c.errors.length);
+  const totals = {
+    create: checks.filter((c) => c.action === "create").length,
+    update: checks.filter((c) => c.action === "update").length,
+    skip: checks.filter((c) => c.action === "skip").length,
+  };
+  const preview_token = valid
+    ? await digest(
+        "members-v1|" +
+          u.id +
+          "|" +
+          JSON.stringify(checks) +
+          "|" +
+          (await digest(req.headers.get("Cookie") ?? "")),
+      )
+    : null;
+  return { valid, checks, totals, preview_token };
+}
+async function membersImport(db: D1Database, u: User, b: Row, req: Request) {
+  const key = b.idempotency_key;
+  if (typeof key !== "string" || !/^[0-9a-f-]{36}$/i.test(key))
+    fail("Identificação da importação inválida.");
+  if (
+    !Array.isArray(b.rows) ||
+    !b.rows.length ||
+    b.rows.length > MAX_MEMBER_IMPORT
+  )
+    fail(`Inclua de 1 a ${MAX_MEMBER_IMPORT} membros por importação.`);
+  const requestHash = await digest(
+    JSON.stringify({
+      rows: b.rows.map((r: Row) => ({ id: r?.id, name: r?.name })),
+      allow_updates: b.allow_updates === true,
+    }),
+  );
+  const replay = async () => {
+    const prior = await db
+      .prepare(
+        "SELECT user_id,request_hash,result_json FROM member_imports WHERE id=?",
+      )
+      .bind(key)
+      .first<Row>();
+    if (!prior) return null;
+    if (prior.user_id !== u.id || prior.request_hash !== requestHash)
+      return json(
+        {
+          error: "Esta identificação já foi usada em outra importação.",
+          code: "IDEMPOTENCY_CONFLICT",
+        },
+        409,
+      );
+    return json({ ...JSON.parse(prior.result_json), replayed: true });
+  };
+  const prior = await replay();
+  if (prior) return prior;
+  const preview = await membersPreview(db, u, b, req);
+  if (!preview.valid)
+    return json(
+      {
+        error: "Corrija as linhas indicadas antes de importar.",
+        code: "VALIDATION_FAILED",
+        validation: preview,
+      },
+      422,
+    );
+  if (b.preview_token !== preview.preview_token)
+    return json(
+      {
+        error: "Os dados mudaram. Gere uma nova prévia.",
+        code: "REVIEW_REQUIRED",
+      },
+      409,
+    );
+  const at = now(),
+    records = preview.checks
+      .filter((c) => c.action !== "skip")
+      .map((c) => ({
+        ...c,
+        audit_id: uid(),
+        before_json: c.before ? JSON.stringify(c.before) : null,
+        after_json: JSON.stringify({
+          id: c.id,
+          name: c.name,
+          active: 1,
+          version: c.before ? c.before.version + 1 : 0,
+        }),
+      }));
+  const payload = JSON.stringify(records),
+    result = { import_id: key, totals: preview.totals };
+  try {
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO member_imports(id,user_id,request_hash,result_json,created_at) VALUES(?,?,?,?,?)",
+        )
+        .bind(key, u.id, requestHash, JSON.stringify(result), at),
+      db
+        .prepare(
+          "INSERT INTO members(id,name,active,version,created_by,created_at) SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),1,0,?,? FROM json_each(?) WHERE json_extract(value,'$.action')='create'",
+        )
+        .bind(u.id, at, payload),
+      db
+        .prepare(
+          "UPDATE members SET name=(SELECT json_extract(value,'$.name') FROM json_each(?) WHERE json_extract(value,'$.id')=members.id),version=CASE WHEN version=(SELECT json_extract(value,'$.before.version') FROM json_each(?) WHERE json_extract(value,'$.id')=members.id) THEN version+1 ELSE -1 END WHERE id IN(SELECT json_extract(value,'$.id') FROM json_each(?) WHERE json_extract(value,'$.action')='update')",
+        )
+        .bind(payload, payload, payload),
+      db
+        .prepare(
+          "INSERT INTO audit(id,user_id,actor_master,action,entity,record_id,before_json,after_json,created_at) SELECT json_extract(value,'$.audit_id'),?,?,CASE WHEN json_extract(value,'$.action')='create' THEN 'create' ELSE 'update' END,'member',json_extract(value,'$.id'),json_extract(value,'$.before_json'),json_extract(value,'$.after_json'),? FROM json_each(?)",
+        )
+        .bind(u.id, u.is_master, at, payload),
+    ]);
+  } catch (e) {
+    const duplicate = await replay();
+    if (duplicate) return duplicate;
+    if (/UNIQUE|member_version/.test(String(e)))
+      return json(
+        {
+          error:
+            "O cadastro mudou durante a importação. Gere uma nova prévia. Nada foi importado.",
+          code: "REVIEW_REQUIRED",
+        },
+        409,
+      );
+    throw e;
   }
   return json({ ...result, replayed: false }, 201);
 }
@@ -817,6 +971,87 @@ async function handle(req: Request, env: Env): Promise<Response> {
   }
   if (u.must_change)
     fail("Troque sua senha temporária antes de continuar.", 403);
+  if (path === "/api/members" && method === "GET") {
+    if (!allowed(u, "members.view") && !allowed(u, "members.manage"))
+      fail("Seu perfil não permite consultar membros.", 403);
+    return json(
+      (
+        await db
+          .prepare(
+            "SELECT id,name,active,version FROM members ORDER BY name,id",
+          )
+          .all()
+      ).results,
+    );
+  }
+  if (path.startsWith("/api/members") && method !== "GET") {
+    need(u, "members.manage");
+    const b = await readBody(req, 262144);
+    if (path === "/api/members/import/preview")
+      return json(await membersPreview(db, u, b, req));
+    if (path === "/api/members/import/commit")
+      return membersImport(db, u, b, req);
+    if (path === "/api/members" && method === "POST") {
+      let data;
+      try {
+        data = normalizeMember(b);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      const duplicate = (
+        await db.prepare("SELECT id FROM members").all<Row>()
+      ).results.some((m) => memberKey(m.id) === memberKey(data.id));
+      if (duplicate) fail("Já existe um membro com este ID.", 409);
+      const after = { ...data, active: 1, version: 0 };
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO members(id,name,created_by,created_at) VALUES(?,?,?,?)",
+          )
+          .bind(data.id, data.name, u.id, now()),
+        audit(db, u, "create", "member", data.id, null, after),
+      ]);
+      return json(after, 201);
+    }
+    const match = /^\/api\/members\/([^/]+)$/.exec(path);
+    if (match && method === "PATCH") {
+      const id = decodeURIComponent(match[1]);
+      const before = await db
+        .prepare("SELECT id,name,active,version FROM members WHERE id=?")
+        .bind(id)
+        .first<Row>();
+      if (!before) fail("Membro não encontrado.", 404);
+      if (b.id !== undefined && b.id !== before.id)
+        fail(
+          "O ID não pode ser alterado. Cadastre outro membro se necessário.",
+        );
+      if (!Number.isInteger(b.version) || b.version !== before.version)
+        fail("O membro foi alterado. Reabra para editar.", 409);
+      let data;
+      try {
+        data = normalizeMember({ id: before.id, name: b.name ?? before.name });
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      if (b.active !== undefined && typeof b.active !== "boolean")
+        fail("Situação inválida.");
+      const after = {
+        ...data,
+        active: b.active === undefined ? before.active : b.active ? 1 : 0,
+        version: before.version + 1,
+      };
+      await db.batch([
+        db
+          .prepare(
+            "UPDATE members SET name=?,active=?,version=CASE WHEN version=? THEN version+1 ELSE -1 END WHERE id=?",
+          )
+          .bind(data.name, after.active, b.version, before.id),
+        audit(db, u, "update", "member", before.id, before, after),
+      ]);
+      return json(after);
+    }
+    fail("Recurso não encontrado.", 404);
+  }
   if (path === "/api/worship/options" && method === "GET") {
     need(u, "movements.create");
     return json(await worshipOptions(db, u));
@@ -1533,7 +1768,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       cond.push(scopeClause(u, "o.box_id", params));
       const rows = await db
         .prepare(
-          `SELECT o.member_number,o.contribution_details,o.source_batch_id,o.version,o.id,o.number,o.type,o.movement_date,o.description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
+          `SELECT o.member_id,o.member_name,o.member_number,o.contribution_details,o.source_batch_id,o.version,o.id,o.number,o.type,o.movement_date,o.description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
         )
         .bind(...params)
         .all();
@@ -1697,6 +1932,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
             details,
             before.member_number,
             category.name + (subName ? " / " + subName : ""),
+            before.member_name,
           )
         : details;
       const method =
@@ -1752,6 +1988,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
             "amount_cents",
             "payment_method",
             "version",
+            "member_id",
+            "member_name",
             "member_number",
             "contribution_details",
             "source_batch_id",
@@ -1994,6 +2232,8 @@ export default {
         return json({ error: error.message }, error.status);
       const message = String(error);
       const guards: Record<string, string> = {
+        member_version:
+          "O membro foi alterado por outra pessoa. Reabra para editar.",
         operation_version:
           "A movimentação foi alterada por outra pessoa. Reabra para editar.",
         CASH_NEGATIVE: "Dinheiro em espécie não pode ficar negativo.",

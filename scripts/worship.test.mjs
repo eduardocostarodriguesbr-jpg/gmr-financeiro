@@ -10,6 +10,7 @@ import {
   WORSHIP_CSV_HEADER,
 } from "../shared/worship.ts";
 const options = {
+  members: [{id:"10",name:"Pessoa 10",active:1,version:0},{id:"0010",name:"Pessoa 0010",active:1,version:0}],
   accounts: [
     { id: "bank", name: "Banco", active: 1, type: "bank" },
     { id: "cash", name: "Espécie", active: 1, type: "cash" },
@@ -74,7 +75,7 @@ test("manual, CSV e colagem normalizam para as mesmas entradas e preservam membr
   assert.equal(validate(expected)[0].entry.member_number, "0010");
   assert.equal(
     validate(expected)[0].entry.description,
-    "Oferta especial - Membro 0010",
+    "Oferta especial - Membro 0010 — Pessoa 0010",
   );
 });
 test("CSV lida com aspas, ponto e vírgula, quebras e cabeçalhos reordenados", () => {
@@ -145,7 +146,7 @@ test("categoria, ministério, subcategoria, forma e conta são validados juntos"
 test("membro é opcional com até quatro caracteres e detalhes compostos sem duplicação", () => {
   assert.equal(
     validate([row({ member: "10" })])[0].entry.description,
-    "Membro 10",
+    "Membro 10 — Pessoa 10",
   );
   assert(validate([row({ member: "12345" })])[0].errors.member);
   assert(validate([row({ member: 10 })])[0].errors.member);

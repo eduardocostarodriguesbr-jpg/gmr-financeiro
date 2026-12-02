@@ -10,6 +10,32 @@ export async function verifyWorship({
   base,
   state,
 }) {
+  const seedRows = [
+    ...Array.from({ length: 100 }, (_, i) => String(i)),
+    "0010",
+    "A",
+    "OK",
+    "FAIL",
+    "M",
+  ].map((id) => ({ id, name: "Pessoa " + id }));
+  const seedBody = { rows: seedRows };
+  const seedPreview = (
+    await request("/members/import/preview", {
+      method: "POST",
+      cookie: admin,
+      body: seedBody,
+    })
+  ).data;
+  await request("/members/import/commit", {
+    method: "POST",
+    cookie: admin,
+    body: {
+      ...seedBody,
+      preview_token: seedPreview.preview_token,
+      idempotency_key: randomUUID(),
+    },
+    expected: 201,
+  });
   const bank = await create("/accounts", { name: "Banco culto", type: "bank" }),
     cash = await create("/accounts", { name: "Espécie culto", type: "cash" });
   const ministry = await create("/boxes", { name: "Igreja culto" }),
@@ -119,7 +145,10 @@ export async function verifyWorship({
   assert.equal(p.valid, true);
   assert.equal(p.totals.total, 6029);
   assert.deepEqual(counts(), before);
-  assert.equal(p.checks[0].entry.description, "Dízimo - Membro 0010");
+  assert.equal(
+    p.checks[0].entry.description,
+    "Dízimo - Membro 0010 — Pessoa 0010",
+  );
   assert.equal(p.checks[1].entry.description, "Dízimo culto");
   await confirm(payload, "missing", randomUUID(), 409);
   assert.deepEqual(counts(), before);
@@ -177,7 +206,7 @@ export async function verifyWorship({
     },
   });
   let updated = (await list()).find((o) => o.id === member.id);
-  assert.equal(updated.description, "Corrigido - Membro 0010");
+  assert.equal(updated.description, "Corrigido - Membro 0010 — Pessoa 0010");
   assert.equal(updated.payment_method, "pix");
   assert.equal(updated.member_number, "0010");
   assert.equal(updated.contribution_details, "Corrigido");
@@ -196,7 +225,7 @@ export async function verifyWorship({
   });
   assert.equal(
     (await list()).find((o) => o.id === member.id).description,
-    "Corrigido - Membro 0010",
+    "Corrigido - Membro 0010 — Pessoa 0010",
   );
   for (const extra of [
     { date: "31/02/2026" },

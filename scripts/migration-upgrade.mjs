@@ -55,9 +55,18 @@ function execute(args) {
 execute(["--file", fixture]);
 execute(["--file", migration]);
 execute(["--file", resolve("migrations/0006_worship_batches.sql")]);
+execute([
+  "--command",
+  "UPDATE operations SET member_number='10' WHERE id='op'",
+]);
+execute(["--file", resolve("migrations/0007_members.sql")]);
+execute([
+  "--command",
+  "INSERT INTO members(id,name,created_by,created_at) VALUES('10','Pessoa de teste','seed','2026-12-02')",
+]);
 const rows = execute([
   "--command",
-  "SELECT o.member_number,o.source_batch_id,o.contribution_details,b.id,b.name,c.movement_type,c.all_boxes,o.version,u.box_scope,(SELECT SUM(amount_cents) FROM postings) AS balance,(SELECT COUNT(*) FROM operations) AS operations,(SELECT permissions FROM profiles WHERE id='admin-fixture') AS permissions FROM boxes b,categories c,operations o,users u WHERE b.id='b' AND c.id='c' AND o.id='op' AND u.id='seed'",
+  "SELECT o.member_id,o.member_name,o.member_number,o.source_batch_id,o.contribution_details,b.id,b.name,c.movement_type,c.all_boxes,o.version,u.box_scope,(SELECT SUM(amount_cents) FROM postings) AS balance,(SELECT COUNT(*) FROM operations) AS operations,(SELECT permissions FROM profiles WHERE id='admin-fixture') AS permissions FROM boxes b,categories c,operations o,users u WHERE b.id='b' AND c.id='c' AND o.id='op' AND u.id='seed'",
 ])[0].results;
 assert.equal(rows.length, 1);
 const row = rows[0];
@@ -69,7 +78,9 @@ assert.equal(row.version, 0);
 assert.equal(row.box_scope, null);
 assert.equal(row.balance, 1000);
 assert.equal(row.operations, 1);
-assert.equal(row.member_number, null);
+assert.equal(row.member_number, "10");
+assert.equal(row.member_id, null);
+assert.equal(row.member_name, null);
 assert.equal(row.source_batch_id, null);
 assert.equal(row.contribution_details, null);
 assert(JSON.parse(row.permissions).includes("movements.edit"));
