@@ -1,3 +1,4 @@
+import { Reports } from "./Reports";
 import { MembersManager } from "./MembersManager";
 import { WorshipEntries } from "./WorshipEntries";
 import { CategoryFields, MinistryPicker, categoryMatches, EditOperation, AuditPanel } from "./Enhancements";
@@ -60,6 +61,7 @@ const today = () =>
 const labels: Record<string, string> = {
   dashboard: "Visão geral",
   operations: "Movimentações",
+  reports: "Relatórios",
   worship: "Lançamentos do Culto",
   accounts: "Contas financeiras",
   boxes: "Ministérios",
@@ -378,7 +380,7 @@ function App() {
             setIdentity(result);
             setData([]);
           }
-        } else if (page === "audit" || page === "worship" || page === "members") {
+        } else if (page === "audit" || page === "worship" || page === "members" || page === "reports") {
           if (valid) setData([]);
         } else if (page === "settings") {
           const r = await api("/settings");
@@ -439,6 +441,7 @@ function App() {
   const nav = [
     { id: "dashboard", icon: LayoutDashboard, permission: "dashboard.view" },
     { id: "operations", icon: ArrowDownLeft, permission: "movements.view" },
+    { id: "reports", icon: LayoutDashboard, permission: "movements.view" },
     { id: "worship", icon: Plus, permission: "movements.create" },
     { id: "accounts", icon: Landmark, permission: "accounts.view" },
     { id: "boxes", icon: Layers3, permission: "boxes.view" },
@@ -584,6 +587,7 @@ function App() {
                     dashboard:
                       "Acompanhe os recursos e as movimentações da igreja.",
                     worship: "Entradas em lote por digitação, colagem do Excel ou CSV.",
+                    reports: "Explore os resultados e exporte o mesmo recorte em PDF, Excel ou CSV.",
                     operations:
                       "Entradas, saídas e saldos de abertura em um só lugar.",
                     accounts:
@@ -877,6 +881,7 @@ function App() {
                   </section>
                 </>
               )}
+              {page === "reports" && <Reports institution={String(identity.name)} canMembers={can("members.view")}/>}
               {page === "members" && <MembersManager canManage={can("members.manage")}/>}
               {page === "worship" && <WorshipEntries userId={me.id} onDirtyChange={setWorshipDirty} onView={can("movements.view") ? () => go("operations") : undefined}/>}
               {page === "users" && (

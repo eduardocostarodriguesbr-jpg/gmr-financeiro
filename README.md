@@ -1,5 +1,17 @@
 # GMR Financeiro
 
+## Relatórios interativos — versão 0.4.0
+
+Na Visão geral, **Saldo inicial** corresponde ao histórico anterior ao período e **Saldo final** ao histórico até a data final, incluindo saldos de abertura. Ambos respeitam a conta e o ministério selecionados. São exibidos quando não há filtros de categoria, tipo, forma de recebimento, membro ou detalhamento, pois esses recortes não representam o saldo financeiro completo.
+
+Acesse **Relatórios** e escolha **Visão geral**, **Ministérios**, **Categorias**, **Cultos** ou **Membros**. Selecione período, ministério, conta, categoria, tipo e forma de recebimento. No painel Membros há também seleção por ID/nome ou **Não informado**. Clique nas barras ou nos nomes dos grupos para consultar os lançamentos daquele resultado; **Remover detalhamento** volta ao recorte anterior.
+
+Os painéis usam somente lançamentos **efetivados**. O resultado do período corresponde a entradas menos saídas; saldos de abertura são informados separadamente. Esses valores não são o saldo acumulado da conta. Cultos correspondem às combinações de data e lote confirmado em **Lançamentos do Culto**; lançamentos avulsos não são tratados como cultos. O painel Membros considera apenas entradas e usa a identificação registrada no lançamento.
+
+**PDF** baixa um resumo com gráficos, grupos, totais e filtros. **Excel** baixa as abas Resumo e Lançamentos, com valores monetários numéricos. **CSV** baixa os lançamentos em UTF-8, com separador ponto e vírgula e decimal brasileiro. Todas as exportações usam os filtros e o detalhamento selecionados. Se um lançamento mudar após a consulta, clique em **Atualizar** antes de exportar. As solicitações de exportação ficam registradas no histórico de atividades.
+
+Relatórios e exportações exigem **Movimentações · Consultar** e respeitam os ministérios autorizados. A identificação e o painel de membros exigem também **Membros · Consultar**. O período pode incluir até 10.000 lançamentos efetivados acessíveis: acima disso, o sistema pede um período menor, sem apresentar totais parciais. A tabela de lançamentos tem páginas de 50 registros; Excel e CSV incluem todas as páginas. Gráficos na tela mostram até 20 grupos e no PDF até 6; as tabelas de resumo incluem todos os grupos.
+
 Primeiro incremento local do sistema financeiro da igreja, com React, TypeScript, Cloudflare Workers e D1. Revisão de acesso e identidade: cadastro sujeito a aprovação, Master separado e identidade configurável da igreja. O PostgreSQL e o Docker existentes na máquina não são utilizados nem alterados.
 
 ## Executar no VS Code

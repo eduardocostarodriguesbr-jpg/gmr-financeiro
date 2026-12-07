@@ -1,3 +1,10 @@
+import {
+  filterReport,
+  groupIdentity,
+  type ReportRow,
+  type ReportFilters,
+  type Dimension,
+} from "../shared/reports";
 import { normalizeMember, memberKey, type Member } from "../shared/memberData";
 import { validateMemberImport, MAX_MEMBER_IMPORT } from "../shared/members";
 import {
@@ -1242,6 +1249,170 @@ async function handle(req: Request, env: Env): Promise<Response> {
 
   if (path === "/api/permissions" && method === "GET")
     return json(PERMISSIONS.filter((p) => allowed(u, p)));
+  if (
+    (path === "/api/reports" && method === "GET") ||
+    (path === "/api/reports/export" && method === "POST")
+  ) {
+    need(u, "movements.view");
+    const memberAccess = allowed(u, "members.view");
+    const filters = Object.fromEntries(
+      [
+        "from",
+        "to",
+        "account_id",
+        "box_id",
+        "category_id",
+        "type",
+        "payment_method",
+        "member",
+        "worship_only",
+        "group",
+        "key",
+      ].map((k) => [k, url.searchParams.get(k) || ""]),
+    ) as ReportFilters;
+    date(filters.from);
+    date(filters.to);
+    if (filters.from > filters.to)
+      fail("A data inicial deve ser anterior ou igual à final.");
+    if (
+      filters.type &&
+      !["income", "expense", "opening"].includes(filters.type)
+    )
+      fail("Tipo de movimentação inválido.");
+    if (
+      filters.payment_method &&
+      !["cash", "pix", "credit", "debit"].includes(filters.payment_method)
+    )
+      fail("Forma de recebimento inválida.");
+    if (filters.worship_only && filters.worship_only !== "1")
+      fail("Filtro de culto inválido.");
+    if (
+      filters.group &&
+      ![
+        "month",
+        "ministry",
+        "category",
+        "worship",
+        "member",
+        "method",
+      ].includes(filters.group)
+    )
+      fail("Agrupamento inválido.");
+    if (Boolean(filters.group) !== Boolean(filters.key))
+      fail("Detalhamento incompleto.");
+    if ((filters.member || filters.group === "member") && !memberAccess)
+      fail("Seu perfil não permite consultar contribuições por membro.", 403);
+    if (filters.box_id) needBox(u, filters.box_id);
+    const params: any[] = [filters.from, filters.to];
+    const clause = scopeClause(u, "o.box_id", params);
+    // A complete scoped period is required: never sum a silently truncated list.
+    const rows = (
+      await db
+        .prepare(
+          `SELECT o.id,o.number,o.type,o.movement_date,${memberAccess ? "o.description" : "CASE WHEN o.member_id IS NOT NULL OR o.member_number IS NOT NULL OR o.source_batch_id IS NOT NULL THEN COALESCE(c.name,'Contribuição') ELSE o.description END"} AS description,o.amount_cents,o.account_id,a.name AS account_name,o.box_id,b.name AS box_name,o.category_id,c.name AS category_name,o.payment_method,o.source_batch_id,${memberAccess ? "o.member_id,o.member_number,o.member_name" : "NULL AS member_id,NULL AS member_number,NULL AS member_name"} FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id WHERE o.status='effective' AND o.movement_date>=? AND o.movement_date<=? AND ${clause} ORDER BY o.movement_date DESC,o.number DESC LIMIT 10001`,
+        )
+        .bind(...params)
+        .all<ReportRow>()
+    ).results;
+    if (rows.length > 10000)
+      fail(
+        "O período excede 10.000 lançamentos. Reduza o período para obter um relatório completo.",
+      );
+    const options = (
+      dimension: "account" | "ministry" | "category" | "member",
+    ) => {
+      const m = new Map<string, string>();
+      for (const r of rows) {
+        const [id, name] =
+          dimension === "account"
+            ? [r.account_id, r.account_name]
+            : groupIdentity(r, dimension);
+        if (dimension === "member" && r.type !== "income") continue;
+        if (id !== "__none") m.set(id, name);
+      }
+      return Array.from(m, ([id, name]) => ({ id, name })).sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR"),
+      );
+    };
+    const filtered = filterReport(rows, filters);
+    let position: { initial: number; final: number } | null = null;
+    // Ledger balances only make sense for account/ministry filters, never for a
+    // category, contribution or drilldown that represents a subset of entries.
+    if (
+      !filters.category_id &&
+      !filters.type &&
+      !filters.payment_method &&
+      !filters.member &&
+      !filters.worship_only &&
+      !filters.group
+    ) {
+      const pp: any[] = [filters.from, filters.to];
+      const conditions = [
+        "o.status='effective'",
+        scopeClause(u, "p.box_id", pp),
+      ];
+      if (filters.account_id) {
+        conditions.push("p.account_id=?");
+        pp.push(filters.account_id);
+      }
+      if (filters.box_id) {
+        conditions.push("p.box_id=?");
+        pp.push(filters.box_id);
+      }
+      position = await db
+        .prepare(
+          `SELECT COALESCE(SUM(CASE WHEN o.movement_date<? THEN p.amount_cents ELSE 0 END),0) AS initial,COALESCE(SUM(CASE WHEN o.movement_date<=? THEN p.amount_cents ELSE 0 END),0) AS final FROM postings p JOIN operations o ON o.id=p.operation_id WHERE ${conditions.join(" AND ")}`,
+        )
+        .bind(...pp)
+        .first<{ initial: number; final: number }>();
+      if (
+        !position ||
+        !Number.isSafeInteger(position.initial) ||
+        !Number.isSafeInteger(position.final)
+      )
+        fail("Saldo fora do limite seguro de cálculo.");
+    }
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(
+        JSON.stringify({ filters, rows: filtered, memberAccess, position }),
+      ),
+    );
+    const snapshot = Array.from(new Uint8Array(digest), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+    if (method === "POST") {
+      const body = await readBody(req);
+      if (!["pdf", "xlsx", "csv"].includes(body.format))
+        fail("Formato de exportação inválido.");
+      if (body.snapshot !== snapshot)
+        fail(
+          "Os dados foram atualizados. Atualize o painel antes de exportar.",
+          409,
+        );
+      await audit(db, u, "export", "report", uid(), null, {
+        format: body.format,
+        filters,
+        count: filtered.length,
+        snapshot,
+        box_scope: scope(u),
+      }).run();
+    }
+    return json({
+      rows: filtered,
+      position,
+      options: {
+        accounts: options("account"),
+        ministries: options("ministry"),
+        categories: options("category"),
+        members: memberAccess ? options("member") : [],
+      },
+      member_access: memberAccess,
+      snapshot,
+      generated_at: now(),
+      filters,
+    });
+  }
   if (path === "/api/dashboard" && method === "GET") {
     need(u, "dashboard.view");
     const clauses = ["status='effective'", "type IN ('income','expense')"],

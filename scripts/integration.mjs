@@ -1,3 +1,4 @@
+import { verifyReports } from "./reports-integration.mjs";
 import { verifyMembers } from "./members-integration.mjs";
 import { verifyWorship } from "./worship-integration.mjs";
 import { verifyHomologation } from "./homologation.mjs";
@@ -689,6 +690,8 @@ try {
     state,
   });
   checks += memberChecks;
+  const reportChecks = await verifyReports({request,create,admin,master,state});
+  checks += reportChecks;
   console.log(
     `OK: ${checks} verificações de API, segurança e integridade financeira. Banco de teste isolado.`,
   );

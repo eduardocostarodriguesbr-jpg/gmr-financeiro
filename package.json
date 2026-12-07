@@ -1,6 +1,6 @@
 {
   "name": "gmr-financeiro",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,15 +8,18 @@
     "build": "tsc --noEmit && vite build",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "master:provision": "node scripts/provision-master.mjs",
-    "test": "node --test scripts/money.test.mjs scripts/page-contracts.test.mjs scripts/worship.test.mjs scripts/members.test.mjs && node scripts/migration-upgrade.mjs && node scripts/integration.mjs",
+    "test": "node --test scripts/money.test.mjs scripts/page-contracts.test.mjs scripts/worship.test.mjs scripts/members.test.mjs scripts/reports.test.mjs && node scripts/migration-upgrade.mjs && node scripts/integration.mjs",
     "check": "tsc --noEmit",
     "preview": "wrangler dev --port 8787",
     "test:navigation": "playwright test"
   },
   "dependencies": {
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "write-excel-file": "4.1.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "latest",
@@ -30,5 +33,5 @@
     "vite": "^6.0.0",
     "wrangler": "^4.0.0"
   },
-  "releaseDate": "2026-12-02"
+  "releaseDate": "2026-12-07"
 }

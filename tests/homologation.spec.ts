@@ -1,4 +1,8 @@
 import { test, expect, Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const release = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
 const permissions = [
   "dashboard.view",
   "movements.view",
@@ -184,7 +188,7 @@ for (const viewport of [
     await expect(sidebar.locator(".user-card")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Sair/ })).toHaveCount(1);
     await expect(page.locator(".release-info")).toContainText(
-      "Versão 0.3.0 · Atualizado em 02/12/2026",
+      `Versão ${release.version} · Atualizado em ${release.releaseDate.split("-").reverse().join("/")}`,
     );
     await expect(
       page.getByRole("button", { name: "Trocar senha", exact: true }),
