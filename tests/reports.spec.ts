@@ -183,7 +183,7 @@ test("painéis filtram e detalham o mesmo resultado", async ({ page }) => {
     .click();
   await page
     .getByRole("button", { name: "Detalhar Infantil teste", exact: true })
-    .click();
+    .press("Enter");
   await expect(
     page.getByRole("button", { name: "Remover detalhamento" }),
   ).toBeVisible();
@@ -212,6 +212,9 @@ test("downloads PDF, Excel e CSV válidos usam o recorte e registram exportaçã
   page,
 }) => {
   const exports = await setup(page);
+  await page
+    .getByLabel("Observações da prestação de contas")
+    .fill("Observação sintética para conferência do relatório.");
   await expect(
     page.getByRole("button", { name: "CSV", exact: true }),
   ).toBeEnabled();
@@ -368,4 +371,38 @@ test("resultado vazio e intervalo inválido têm estados claros", async ({
   await expect(
     page.getByRole("button", { name: "CSV", exact: true }),
   ).toBeDisabled();
+});
+test("alternância de linhas, rosca e barras mantém valores e permite detalhe por teclado", async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(
+    page.getByRole("button", { name: "CSV", exact: true }),
+  ).toBeEnabled();
+  await expect(page.locator("svg.financial-chart polyline")).toHaveCount(3);
+  await page.getByLabel("Tipo de gráfico").selectOption("donut");
+  await expect(
+    page.getByRole("heading", { name: "Distribuição financeira" }),
+  ).toBeVisible();
+  await expect(page.locator("svg.financial-chart")).toContainText("100,0%");
+  await page.screenshot({
+    path: "test-results/report-donut.png",
+    fullPage: true,
+  });
+  await page.getByLabel("Valores do gráfico").selectOption("expense");
+  await expect(page.locator("svg.financial-chart")).toContainText("0,01");
+  await page.getByLabel("Tipo de gráfico").selectOption("bar");
+  await expect(
+    page.getByRole("heading", { name: "Comparação entre grupos" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "test-results/report-bars.png",
+    fullPage: true,
+  });
+  await page.getByLabel("Tipo de gráfico").selectOption("line");
+  const points = page.locator('svg.financial-chart [role="button"]');
+  await points.first().press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Remover detalhamento" }),
+  ).toBeVisible();
 });

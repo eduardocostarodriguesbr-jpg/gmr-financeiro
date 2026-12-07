@@ -11,6 +11,8 @@ export type ReportRow = {
   box_name: string | null;
   category_id: string | null;
   category_name: string | null;
+  subcategory_id?: string | null;
+  subcategory_name?: string | null;
   payment_method: string | null;
   source_batch_id: string | null;
   member_id: string | null;
@@ -18,7 +20,7 @@ export type ReportRow = {
   member_number: string | null;
 };
 export type Dimension =
-  "month" | "ministry" | "category" | "worship" | "member" | "method";
+  "day" | "month" | "ministry" | "category" | "worship" | "member" | "method";
 export type ReportFilters = {
   from: string;
   to: string;
@@ -86,6 +88,7 @@ export function groupIdentity(
   dimension: Dimension,
 ): [string, string] {
   switch (dimension) {
+    case "day": return [r.movement_date,reportDate(r.movement_date)];
     case "month": {
       const m = r.movement_date.slice(0, 7);
       return [m, m.slice(5) + "/" + m.slice(0, 4)];
@@ -266,6 +269,7 @@ export function detailTable(
       "Forma de recebimento",
       "Valor (R$)",
       "Lote do culto",
+      "Subcategoria",
       ...(members ? ["ID do membro", "Nome do membro"] : []),
     ],
     ...rows.map((r) => [
@@ -279,6 +283,7 @@ export function detailTable(
       reportMethods[r.payment_method || ""] || "Não informado",
       r.amount_cents / 100,
       r.source_batch_id || "",
+      r.subcategory_name || "",
       ...(members
         ? [
             r.member_id || r.member_number || "Não informado",

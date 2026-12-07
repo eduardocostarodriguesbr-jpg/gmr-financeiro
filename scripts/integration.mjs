@@ -1,4 +1,5 @@
 import { verifyReports } from "./reports-integration.mjs";
+import { verifyMinistryReader } from "./ministry-reader-integration.mjs";
 import { verifyMembers } from "./members-integration.mjs";
 import { verifyWorship } from "./worship-integration.mjs";
 import { verifyHomologation } from "./homologation.mjs";
@@ -692,6 +693,8 @@ try {
   checks += memberChecks;
   const reportChecks = await verifyReports({request,create,admin,master,state});
   checks += reportChecks;
+  const accessChecks=await verifyMinistryReader({request,create,admin});
+  checks+=accessChecks;
   console.log(
     `OK: ${checks} verificações de API, segurança e integridade financeira. Banco de teste isolado.`,
   );

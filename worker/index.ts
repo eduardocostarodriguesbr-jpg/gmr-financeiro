@@ -1,3 +1,4 @@
+import { MINISTRY_READER, MINISTRY_READ_PERMISSIONS } from "../shared/access";
 import {
   filterReport,
   groupIdentity,
@@ -82,6 +83,11 @@ function text(v: unknown, label: string, optional = false): string {
 }
 function allowed(u: User, p: string) {
   if (u.is_master) return true;
+  if (
+    u.profile_id === MINISTRY_READER &&
+    !MINISTRY_READ_PERMISSIONS.includes(p)
+  )
+    return false;
   if (
     u.box_scope != null &&
     /^(users|profiles|institution|accounts|boxes|categories|members|opening|adjustments)\.(?!view$)/.test(
@@ -182,8 +188,7 @@ function publicUser(u: User) {
     is_master: !!u.is_master,
     must_change: !!u.must_change,
     permissions: PERMISSIONS.filter((p) => allowed(u, p)),
-    box_ids:
-      u.is_master || u.box_scope == null ? null : JSON.parse(u.box_scope),
+    box_ids: scope(u),
   };
 }
 function audit(
@@ -248,6 +253,8 @@ function cents(v: unknown, signed = false) {
 }
 
 function scope(u: User): string[] | null {
+  if (!u.is_master && u.profile_id === MINISTRY_READER && u.box_scope == null)
+    return [];
   return u.is_master || u.box_scope == null ? null : JSON.parse(u.box_scope);
 }
 function scopeClause(u: User, column: string, params: any[]) {
@@ -255,7 +262,13 @@ function scopeClause(u: User, column: string, params: any[]) {
   if (ids === null) return "1=1";
   if (!ids.length) return "0=1";
   params.push(JSON.stringify(ids));
-  return column + " IN (SELECT value FROM json_each(?))";
+  return (
+    column +
+    " IN (SELECT value FROM json_each(?))" +
+    (u.profile_id === MINISTRY_READER && !u.is_master
+      ? ` AND ${column} NOT IN (SELECT id FROM boxes WHERE is_general=1)`
+      : "")
+  );
 }
 function needBox(u: User, id: string | null) {
   const ids = scope(u);
@@ -276,6 +289,20 @@ async function boxSelection(
   const ids = [...new Set(value)] as string[];
   for (const id of ids) await active(db, "boxes", id, "Ministério");
   return ids;
+}
+async function validateReaderBoxes(
+  db: D1Database,
+  profileId: string,
+  boxes: string[] | null,
+) {
+  if (profileId !== MINISTRY_READER) return;
+  if (!boxes?.length)
+    fail("Membro de Ministério exige ao menos um ministério específico.");
+  for (const id of boxes) {
+    const box = await active(db, "boxes", id, "Ministério");
+    if (box.is_general)
+      fail("O caixa geral não pode ser vinculado a Membro de Ministério.");
+  }
 }
 async function categoryRule(
   db: D1Database,
@@ -310,15 +337,22 @@ async function balances(db: D1Database, u: User) {
     await db
       .prepare("SELECT * FROM financial_accounts ORDER BY name")
       .all<Row>()
-  ).results.map((a) => ({
-    ...a,
-    balance_cents: p.results
-      .filter((p) => p.account_id === a.id)
-      .reduce((n, p) => n + Number(p.balance_cents), 0),
-    unallocated_cents: p.results
-      .filter((p) => p.account_id === a.id && p.box_id === null)
-      .reduce((n, p) => n + Number(p.balance_cents), 0),
-  }));
+  ).results
+    .filter(
+      (a) =>
+        u.profile_id !== MINISTRY_READER ||
+        u.is_master ||
+        p.results.some((p) => p.account_id === a.id),
+    )
+    .map((a) => ({
+      ...a,
+      balance_cents: p.results
+        .filter((p) => p.account_id === a.id)
+        .reduce((n, p) => n + Number(p.balance_cents), 0),
+      unallocated_cents: p.results
+        .filter((p) => p.account_id === a.id && p.box_id === null)
+        .reduce((n, p) => n + Number(p.balance_cents), 0),
+    }));
   const bp: any[] = [];
   const bc = scopeClause(u, "id", bp);
   const boxes = (
@@ -1151,7 +1185,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
             allowed(u, permission),
           ),
         )
-        .map((p) => ({ id: p.id, name: p.name })),
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          ministry_only: p.id === MINISTRY_READER,
+        })),
     );
   }
   if (
@@ -1201,6 +1239,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
     }
     const profile = await active(db, "profiles", b.profile_id, "Perfil");
     permissions(JSON.parse(profile.permissions), u);
+    const approvalBoxes = await boxSelection(db, b.box_ids ?? null);
+    await validateReaderBoxes(db, profile.id, approvalBoxes);
     if (
       target.requested_role === "responsible" &&
       !isAdmin(JSON.parse(profile.permissions))
@@ -1221,10 +1261,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
         .bind(targetId, u.id, at),
       db
         .prepare(
-          "UPDATE users SET profile_id=?,approval_state='approved',active=1,is_responsible=?,approved_by=?,approved_at=?,session_version=session_version+1 WHERE id=? AND approval_state='pending'",
+          "UPDATE users SET profile_id=?,box_scope=?,approval_state='approved',active=1,is_responsible=?,approved_by=?,approved_at=?,session_version=session_version+1 WHERE id=? AND approval_state='pending'",
         )
         .bind(
           profile.id,
+          approvalBoxes === null ? null : JSON.stringify(approvalBoxes),
           target.requested_role === "responsible" ? 1 : 0,
           u.id,
           at,
@@ -1241,6 +1282,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
           status: "approved",
           profile_id: profile.id,
           responsible: target.requested_role === "responsible",
+          box_ids: approvalBoxes,
         },
       ),
     ]);
@@ -1289,6 +1331,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     if (
       filters.group &&
       ![
+        "day",
         "month",
         "ministry",
         "category",
@@ -1309,7 +1352,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     const rows = (
       await db
         .prepare(
-          `SELECT o.id,o.number,o.type,o.movement_date,${memberAccess ? "o.description" : "CASE WHEN o.member_id IS NOT NULL OR o.member_number IS NOT NULL OR o.source_batch_id IS NOT NULL THEN COALESCE(c.name,'Contribuição') ELSE o.description END"} AS description,o.amount_cents,o.account_id,a.name AS account_name,o.box_id,b.name AS box_name,o.category_id,c.name AS category_name,o.payment_method,o.source_batch_id,${memberAccess ? "o.member_id,o.member_number,o.member_name" : "NULL AS member_id,NULL AS member_number,NULL AS member_name"} FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id WHERE o.status='effective' AND o.movement_date>=? AND o.movement_date<=? AND ${clause} ORDER BY o.movement_date DESC,o.number DESC LIMIT 10001`,
+          `SELECT o.id,o.number,o.type,o.movement_date,${memberAccess ? "o.description" : "CASE WHEN o.member_id IS NOT NULL OR o.member_number IS NOT NULL OR o.source_batch_id IS NOT NULL THEN COALESCE(c.name,'Contribuição') ELSE o.description END"} AS description,o.amount_cents,o.account_id,a.name AS account_name,o.box_id,b.name AS box_name,o.category_id,c.name AS category_name,o.subcategory_id,sc.name AS subcategory_name,o.payment_method,o.source_batch_id,${memberAccess ? "o.member_id,o.member_number,o.member_name" : "NULL AS member_id,NULL AS member_number,NULL AS member_name"} FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id WHERE o.status='effective' AND o.movement_date>=? AND o.movement_date<=? AND ${clause} ORDER BY o.movement_date DESC,o.number DESC LIMIT 10001`,
         )
         .bind(...params)
         .all<ReportRow>()
@@ -1467,7 +1510,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
           "))";
       const result = await db
         .prepare(
-          `SELECT id,name,active${resource === "accounts" ? ",type" : resource === "boxes" ? ",description" : resource === "subcategories" ? ",category_id" : resource === "categories" ? ",movement_type,all_boxes" : ""} FROM ${table} WHERE ${where} ORDER BY name`,
+          `SELECT id,name,active${resource === "accounts" ? ",type" : resource === "boxes" ? ",description,is_general" : resource === "subcategories" ? ",category_id" : resource === "categories" ? ",movement_type,all_boxes" : ""} FROM ${table} WHERE ${where} ORDER BY name`,
         )
         .bind(...scopeParams)
         .all<Row>();
@@ -1508,6 +1551,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
         data.type = b.type;
       }
       if (resource === "boxes") {
+        if (b.is_general !== undefined && typeof b.is_general !== "boolean")
+          fail("Identificação de caixa geral inválida.");
+        data.is_general = b.is_general ? 1 : 0;
+        fields.push("is_general");
+        values.push(data.is_general);
         data.description = text(b.description, "Descrição", true);
         fields.push("description");
         values.push(data.description);
@@ -1573,6 +1621,14 @@ async function handle(req: Request, env: Env): Promise<Response> {
         data.description = text(b.description, "Descrição", true);
         fields.push("description=?");
         values.push(data.description);
+      }
+      if (resource === "boxes" && b.is_general !== undefined) {
+        need(u, "boxes.edit");
+        if (typeof b.is_general !== "boolean")
+          fail("Identificação de caixa geral inválida.");
+        data.is_general = b.is_general ? 1 : 0;
+        fields.push("is_general=?");
+        values.push(data.is_general);
       }
       if (b.active !== undefined) {
         need(u, `${area}.deactivate`);
@@ -1675,6 +1731,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
       ps = permissions(b.permissions, u),
       name = text(b.name, "Nome"),
       description = text(b.description, "Descrição", true);
+    if (
+      id === MINISTRY_READER &&
+      ps.some((p) => !MINISTRY_READ_PERMISSIONS.includes(p))
+    )
+      fail("O perfil Membro de Ministério permite somente consulta restrita.");
     if (method === "POST" && !id) {
       const recordId = uid();
       await db.batch([
@@ -1773,6 +1834,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       const profile = await active(db, "profiles", b.profile_id, "Perfil");
       permissions(JSON.parse(profile.permissions), u);
       const boxes = await boxSelection(db, b.box_ids ?? null);
+      await validateReaderBoxes(db, profile.id, boxes);
       if (boxes !== null && isAdmin(JSON.parse(profile.permissions)))
         fail("Administradores precisam de acesso a todos os ministérios.");
       const recordId = uid(),
@@ -1838,6 +1900,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
             ? null
             : JSON.parse(before.box_scope)
           : await boxSelection(db, b.box_ids);
+      await validateReaderBoxes(db, profile.id, boxes);
       if (boxes !== null && isAdmin(JSON.parse(profile.permissions)))
         fail("Administradores precisam de acesso a todos os ministérios.");
       const sets = [
@@ -1921,6 +1984,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (resource === "operations") {
     if (method === "GET") {
       need(u, "movements.view");
+      const redactMember = u.profile_id === MINISTRY_READER && !u.is_master;
       const cond = ["1=1"],
         params: string[] = [];
       for (const [key, col] of [
@@ -1939,7 +2003,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       cond.push(scopeClause(u, "o.box_id", params));
       const rows = await db
         .prepare(
-          `SELECT o.member_id,o.member_name,o.member_number,o.contribution_details,o.source_batch_id,o.version,o.id,o.number,o.type,o.movement_date,o.description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
+          `SELECT ${redactMember ? "NULL AS member_id,NULL AS member_name,NULL AS member_number,NULL AS contribution_details" : "o.member_id,o.member_name,o.member_number,o.contribution_details"},o.source_batch_id,o.version,o.id,o.number,o.type,o.movement_date,${redactMember ? "CASE WHEN o.member_id IS NOT NULL OR o.member_number IS NOT NULL OR o.source_batch_id IS NOT NULL THEN COALESCE(c.name,'Contribuição') ELSE o.description END" : "o.description"} AS description,o.status,o.account_id,o.box_id,o.category_id,o.subcategory_id,o.amount_cents,o.payment_method,o.created_at,a.name AS account_name,b.name AS box_name,c.name AS category_name,sc.name AS subcategory_name,CASE WHEN u.is_master=1 THEN 'Responsável restrito' ELSE u.name END AS author FROM operations o JOIN financial_accounts a ON a.id=o.account_id LEFT JOIN boxes b ON b.id=o.box_id LEFT JOIN categories c ON c.id=o.category_id LEFT JOIN subcategories sc ON sc.id=o.subcategory_id JOIN users u ON u.id=o.created_by WHERE ${cond.join(" AND ")} ORDER BY o.movement_date DESC,o.number DESC LIMIT 500`,
         )
         .bind(...params)
         .all();

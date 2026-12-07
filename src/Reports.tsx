@@ -1,4 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ReportChartSvg } from "./ReportCharts";
+import {
+  timeline,
+  monthlyComparison,
+  periodAverages,
+  type ChartKind,
+  type ChartMetric,
+} from "../shared/reportVisuals";
 import { Download, RefreshCw, X } from "lucide-react";
 import {
   groupReport,
@@ -53,6 +61,9 @@ export function Reports({
     [revision, setRevision] = useState(0),
     [busy, setBusy] = useState(false),
     [page, setPage] = useState(0);
+  const [chartKind, setChartKind] = useState<ChartKind>("line"),
+    [chartMetric, setChartMetric] = useState<ChartMetric>("income"),
+    [observations, setObservations] = useState("");
   const request = useRef(0),
     mounted = useRef(true);
   useEffect(() => {
@@ -107,6 +118,7 @@ export function Reports({
   }
   function switchPanel(p: keyof typeof reportPanels) {
     setPanel(p);
+    setChartKind(p === "month" ? "line" : "donut");
     setFilters((f) => ({
       ...f,
       group: "",
@@ -135,6 +147,9 @@ export function Reports({
         institution,
         panel,
         filterLabel: describeFilters(snapshot),
+        observations,
+        chartKind,
+        chartMetric,
       });
       if (mounted.current)
         downloadReport(
@@ -151,10 +166,9 @@ export function Reports({
     totals = ready ? summarize(data.rows) : null,
     groups = ready ? groupReport(data.rows, panel) : [],
     methods = ready ? groupReport(data.rows, "method") : [];
-  const max = Math.max(
-    1,
-    ...groups.flatMap((g) => [g.income, g.expense, Math.abs(g.opening)]),
-  );
+  const evolution = ready ? timeline(data.rows, data.filters) : null;
+  const averages = ready ? periodAverages(data.rows, data.filters) : null;
+  const comparison = ready ? monthlyComparison(data.rows) : [];
   const select = (
     label: string,
     key: keyof ReportFilters,
@@ -284,6 +298,18 @@ export function Reports({
           Limpar filtros
         </button>
       </fieldset>
+      <label className="field report-observations">
+        <span>Observações para a prestação de contas (opcional)</span>
+        <textarea
+          aria-label="Observações da prestação de contas"
+          maxLength={2000}
+          value={observations}
+          disabled={busy}
+          onChange={(e) => setObservations(e.target.value)}
+          placeholder="Explique despesas extraordinárias, campanhas ou repasses. As observações serão incluídas no PDF e Excel e não alteram os lançamentos."
+        />
+        <small>Texto desta sessão; não é salvo no cadastro financeiro.</small>
+      </label>
       <div className="report-toolbar">
         <p>
           Somente lançamentos efetivados. Até 10.000 por período, sem cortes nos
@@ -386,45 +412,139 @@ export function Reports({
           ) : (
             <>
               <section className="panel report-chart">
-                <h2>{reportPanels[panel]} — entradas e saídas</h2>
-                <p>
-                  Azul: entradas · laranja: saídas · cinza: aberturas. Clique em
-                  um grupo para detalhar.
-                </p>
-                <div className="report-bars">
-                  {groups.slice(0, 20).map((g) => (
-                    <button
-                      disabled={busy}
-                      key={g.key}
-                      className="report-bar"
-                      onClick={() =>
-                        setFilters((f) => ({ ...f, group: panel, key: g.key }))
-                      }
-                      aria-label={`Detalhar ${g.label}`}
-                    >
-                      <span>{g.label}</span>
-                      <span className="report-tracks">
-                        <i style={{ width: (100 * g.income) / max + "%" }} />
-                        <i
-                          className="expense"
-                          style={{ width: (100 * g.expense) / max + "%" }}
-                        />
-                        <i
-                          className="opening"
-                          style={{
-                            width: (100 * Math.abs(g.opening)) / max + "%",
-                          }}
-                        />
-                      </span>
-                      <span>{reportMoney(g.net)}</span>
-                    </button>
-                  ))}
+                <div className="report-chart-heading">
+                  <div>
+                    <h2>
+                      {chartKind === "line"
+                        ? "Evolução do período"
+                        : chartKind === "donut"
+                          ? "Distribuição financeira"
+                          : "Comparação entre grupos"}
+                    </h2>
+                    <p>
+                      {chartKind === "line"
+                        ? evolution?.dimension === "day"
+                          ? "Evolução diária"
+                          : "Evolução mensal"
+                        : "Valores e participação no recorte selecionado"}
+                      . Clique ou use o teclado para detalhar.
+                    </p>
+                  </div>
+                  <div className="report-chart-controls">
+                    <label>
+                      Visualização
+                      <select
+                        aria-label="Tipo de gráfico"
+                        value={chartKind}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setChartKind(e.target.value as ChartKind)
+                        }
+                      >
+                        <option value="line">Linhas</option>
+                        <option value="donut">Rosca</option>
+                        <option value="bar">Barras</option>
+                      </select>
+                    </label>
+                    {chartKind === "donut" && (
+                      <label>
+                        Distribuição
+                        <select
+                          aria-label="Valores do gráfico"
+                          value={chartMetric}
+                          disabled={busy}
+                          onChange={(e) =>
+                            setChartMetric(e.target.value as ChartMetric)
+                          }
+                        >
+                          <option value="income">Entradas</option>
+                          <option value="expense">Saídas</option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
                 </div>
-                {groups.length > 20 && (
+                <div className="financial-chart-scroll">
+                  <ReportChartSvg
+                    kind={chartKind}
+                    groups={
+                      chartKind === "line"
+                        ? evolution!.groups
+                        : chartKind === "donut" && panel === "month"
+                          ? groupReport(data.rows, "category")
+                          : groups
+                    }
+                    metric={chartMetric}
+                    title="Gráfico financeiro interativo"
+                    disabled={busy}
+                    onSelect={(key) =>
+                      setFilters((f) => ({
+                        ...f,
+                        group:
+                          chartKind === "line"
+                            ? evolution!.dimension
+                            : chartKind === "donut" && panel === "month"
+                              ? "category"
+                              : panel,
+                        key,
+                      }))
+                    }
+                  />
+                </div>
+                {chartKind === "donut" && (
                   <p>
-                    Gráfico: 20 grupos. A tabela e as exportações incluem todos.
+                    Somente valores positivos da opção selecionada. Os grupos
+                    menores são reunidos em Outros; todos permanecem nas
+                    tabelas.
                   </p>
                 )}
+              </section>
+              {averages && (
+                <div className="report-averages">
+                  <span>
+                    Entrada média mensal:{" "}
+                    <strong>{reportMoney(averages.income)}</strong>
+                  </span>
+                  <span>
+                    Saída média mensal:{" "}
+                    <strong>{reportMoney(averages.expense)}</strong>
+                  </span>
+                  <span>
+                    {averages.months} mês(es), incluindo meses sem movimento e
+                    períodos parciais.
+                  </span>
+                </div>
+              )}
+              <section className="panel">
+                <div className="report-section-title">
+                  <h2>Comparativo mensal</h2>
+                  <span>
+                    Saídas negativas; aberturas separadas por tipo. Valores em
+                    R$.
+                  </span>
+                </div>
+                <div className="table-wrap report-comparison">
+                  <table>
+                    <thead>
+                      <tr>
+                        {comparison[0]?.map((c, i) => (
+                          <th key={i}>{c}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comparison.slice(1).map((r, i) => (
+                        <tr key={i}>
+                          {r.map((v, j) => (
+                            <td key={j}>
+                              {j < 4 ? v : reportMoney(Number(v) * 100)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </section>
               <section className="panel">
                 <div className="report-section-title">

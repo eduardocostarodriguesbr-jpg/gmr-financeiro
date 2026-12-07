@@ -60,6 +60,7 @@ execute([
   "UPDATE operations SET member_number='10' WHERE id='op'",
 ]);
 execute(["--file", resolve("migrations/0007_members.sql")]);
+execute(["--file", resolve("migrations/0008_ministry_reader.sql")]);
 execute([
   "--command",
   "INSERT INTO members(id,name,created_by,created_at) VALUES('10','Pessoa de teste','seed','2026-12-02')",

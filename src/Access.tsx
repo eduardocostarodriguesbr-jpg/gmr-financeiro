@@ -1,4 +1,6 @@
 import { PasswordInput } from "./PasswordInput";
+import { MinistryPicker } from "./Enhancements";
+import { MINISTRY_READER } from "../shared/access";
 import React, { useState } from "react";
 import {
   ArrowRight,
@@ -262,6 +264,7 @@ export function ApprovalPanel({
   const [target, setTarget] = useState<Item | null>(null),
     [profiles, setProfiles] = useState<Item[]>([]),
     [selected, setSelected] = useState(""),
+    [ministries, setMinistries] = useState<string[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const pending = rows.filter((r) => r.approval_state === "pending");
@@ -269,6 +272,7 @@ export function ApprovalPanel({
     setTarget(row);
     setError("");
     setSelected("");
+    setMinistries([]);
     try {
       setProfiles(await api("/approval-profiles"));
     } catch (e) {
@@ -283,7 +287,12 @@ export function ApprovalPanel({
       await api(
         "/users/" + target.id + (reject ? "/reject" : "/approve"),
         "POST",
-        reject ? {} : { profile_id: selected },
+        reject
+          ? {}
+          : {
+              profile_id: selected,
+              ...(selected === MINISTRY_READER ? { box_ids: ministries } : {}),
+            },
       );
       setTarget(null);
       onDone();
@@ -382,6 +391,14 @@ export function ApprovalPanel({
                 ))}
               </select>
             </Field>
+            {selected === MINISTRY_READER && (
+              <MinistryPicker
+                key={selected}
+                initial={[]}
+                requiredSelection
+                onSelectionChange={setMinistries}
+              />
+            )}
             <p className="info-note">
               Somente perfis cujas permissões você pode conceder são
               apresentados.

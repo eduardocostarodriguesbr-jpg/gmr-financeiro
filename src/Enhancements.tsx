@@ -26,12 +26,17 @@ export function MinistryPicker({
   initial = null,
   label = "Acesso aos ministérios",
   allowEmpty = false,
+  requiredSelection = false,
+  onSelectionChange,
 }: {
   initial?: string[] | null;
   label?: string;
   allowEmpty?: boolean;
+  requiredSelection?: boolean;
+  onSelectionChange?: (ids: string[]) => void;
 }) {
-  const [all, setAll] = useState(initial === null),
+  const [all, setAll] = useState(initial === null && !requiredSelection),
+    [selected, setSelected] = useState<string[]>(initial ?? []),
     [boxes, setBoxes] = useState<Item[]>([]),
     [error, setError] = useState("");
   useEffect(() => {
@@ -50,16 +55,18 @@ export function MinistryPicker({
   return (
     <fieldset className="ministry-picker">
       <legend>{label}</legend>
-      <label className="checkbox">
-        <input
-          type="radio"
-          name="ministry_mode"
-          value="all"
-          checked={all}
-          onChange={() => setAll(true)}
-        />
-        Todos os ministérios
-      </label>
+      {!requiredSelection && (
+        <label className="checkbox">
+          <input
+            type="radio"
+            name="ministry_mode"
+            value="all"
+            checked={all}
+            onChange={() => setAll(true)}
+          />
+          Todos os ministérios
+        </label>
+      )}
       <label className="checkbox">
         <input
           type="radio"
@@ -73,27 +80,38 @@ export function MinistryPicker({
       {!all && (
         <>
           <p>
-            {allowEmpty
-              ? "Sem seleção, o usuário não verá movimentações de nenhum ministério. A administração geral exige acesso a todos."
-              : "Selecione um ou mais ministérios para esta categoria."}
+            {requiredSelection
+              ? "Selecione ao menos um ministério. O caixa geral não está disponível para este perfil."
+              : allowEmpty
+                ? "Sem seleção, o usuário não verá movimentações de nenhum ministério. A administração geral exige acesso a todos."
+                : "Selecione um ou mais ministérios para esta categoria."}
           </p>
           {error && (
             <p role="alert" className="error">
               {error}
             </p>
           )}
-          {boxes.map((box) => (
-            <label className="checkbox" key={box.id}>
-              <input
-                type="checkbox"
-                name="box_ids"
-                value={box.id}
-                defaultChecked={initial?.includes(box.id)}
-              />
-              {box.name}
-              {!box.active ? " (inativo)" : ""}
-            </label>
-          ))}
+          {boxes
+            .filter((box) => !requiredSelection || !box.is_general)
+            .map((box) => (
+              <label className="checkbox" key={box.id}>
+                <input
+                  type="checkbox"
+                  name="box_ids"
+                  value={box.id}
+                  checked={selected.includes(box.id)}
+                  onChange={(e) => {
+                    const ids = e.target.checked
+                      ? [...selected, box.id]
+                      : selected.filter((id) => id !== box.id);
+                    setSelected(ids);
+                    onSelectionChange?.(ids);
+                  }}
+                />
+                {box.name}
+                {!box.active ? " (inativo)" : ""}
+              </label>
+            ))}
           {!boxes.length && !error && <p>Nenhum ministério disponível.</p>}
         </>
       )}

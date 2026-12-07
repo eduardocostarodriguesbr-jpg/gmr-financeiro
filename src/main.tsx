@@ -1,4 +1,5 @@
 import { Reports } from "./Reports";
+import { MINISTRY_READER, MINISTRY_READ_PERMISSIONS } from "../shared/access";
 import { MembersManager } from "./MembersManager";
 import { WorshipEntries } from "./WorshipEntries";
 import { CategoryFields, MinistryPicker, categoryMatches, EditOperation, AuditPanel } from "./Enhancements";
@@ -649,7 +650,7 @@ function App() {
                         : "categoria"}
                   </button>
                 )}
-              {["profiles"].includes(page) && can(page + ".manage") && (
+              {((page === "profiles" && can("profiles.manage")) || (page === "users" && can("users.approve"))) && (
                 <button
                   className="button primary"
                   onClick={() =>
@@ -1080,7 +1081,7 @@ function App() {
         </main>
         <footer className="main-footer">
           <span>{identity.name} · Controle financeiro</span>
-          <span className="release-info">Versão {__APP_RELEASE__.version} · Atualizado em <time dateTime={__APP_RELEASE__.updatedAt}>{__APP_RELEASE__.updatedAt.split("-").reverse().join("/")}</time></span>
+          <span className="release-info">Versão {__APP_RELEASE__.version} · Atualizado em <time dateTime={__APP_RELEASE__.updatedAt}>{new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short",timeStyle:"short"}).format(new Date(__APP_RELEASE__.updatedAt)).replace(", "," às ")} (Brasília)</time></span>
         </footer>
       </div>
       {toast && (
@@ -1452,6 +1453,7 @@ function RegistryForm({
     try {
       const form = new FormData(e.currentTarget);
       const b: Item = Object.fromEntries(form);
+      if(resource==="boxes")b.is_general=form.get("is_general")==="on";
       if(resource === "categories") { b.box_ids = form.get("ministry_mode") === "all" ? null : form.getAll("box_ids"); delete b.ministry_mode; }
       await api(
         "/" + resource + (item ? "/" + item.id : ""),
@@ -1503,6 +1505,9 @@ function RegistryForm({
           </Field>
         )}
         {resource === "categories" && <CategoryFields item={item}/>}
+        {resource === "boxes" && (
+          <label className="checkbox"><input type="checkbox" name="is_general" defaultChecked={!!item?.is_general}/>Caixa geral (não disponível ao perfil Membro de Ministério)</label>
+        )}
         {resource === "boxes" && (
           <Field label="Descrição (opcional)">
             <textarea name="description" defaultValue={item?.description} />
@@ -1929,6 +1934,7 @@ function ProfileForm({
               <input
                 type="checkbox"
                 checked={ps.includes(p)}
+                disabled={item?.id===MINISTRY_READER && !MINISTRY_READ_PERMISSIONS.includes(p)}
                 onChange={(e) =>
                   setPs(
                     e.target.checked ? [...ps, p] : ps.filter((x) => x !== p),
@@ -2014,7 +2020,7 @@ function UserForm({
             ))}
           </select>
         </Field>
-        <MinistryPicker allowEmpty initial={item?.box_scope ? JSON.parse(item.box_scope) : null}/>
+        <MinistryPicker key={profileId} allowEmpty requiredSelection={profileId===MINISTRY_READER} initial={item?.box_scope ? JSON.parse(item.box_scope) : null}/>
         {item && (
           <label className="checkbox">
             <input

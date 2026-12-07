@@ -188,7 +188,7 @@ for (const viewport of [
     await expect(sidebar.locator(".user-card")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Sair/ })).toHaveCount(1);
     await expect(page.locator(".release-info")).toContainText(
-      `Versão ${release.version} · Atualizado em ${release.releaseDate.split("-").reverse().join("/")}`,
+      `Versão ${release.version} · Atualizado em ${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(new Date(release.releaseTimestamp)).replace(", ", " às ")} (Brasília)`,
     );
     await expect(
       page.getByRole("button", { name: "Trocar senha", exact: true }),

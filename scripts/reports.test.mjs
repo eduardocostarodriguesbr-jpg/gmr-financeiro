@@ -1,4 +1,10 @@
 import test from "node:test";
+import {
+  timeline,
+  distribution,
+  monthlyComparison,
+  periodAverages,
+} from "../shared/reportVisuals.ts";
 import assert from "node:assert/strict";
 import {
   summarize,
@@ -102,10 +108,71 @@ test("CSV preserva caracteres, casas decimais e bloqueia fórmulas", () => {
   assert(!csv.includes("ID do membro"));
   assert(reportCsv([row], true).includes("ID do membro"));
 });
+test("gráficos completam dias sem movimento e preservam resultados negativos", () => {
+  const t = timeline(
+    [
+      row,
+      {
+        ...row,
+        type: "expense",
+        amount_cents: 20000,
+        movement_date: "2026-12-08",
+      },
+    ],
+    { from: "2026-12-06", to: "2026-12-09" },
+  );
+  assert.equal(t.dimension, "day");
+  assert.equal(t.groups.length, 4);
+  assert.equal(t.groups[0].income, 0);
+  assert.equal(t.groups[2].net, -20000);
+  const m = timeline([row], { from: "2026-10-01", to: "2026-12-31" });
+  assert.equal(m.dimension, "month");
+  assert.equal(m.groups.length, 3);
+  assert.equal(m.groups[0].count, 0);
+});
+test("rosca reconcilia Outros e exclui grupos sem valor positivo", () => {
+  const groups = Array.from({ length: 12 }, (_, i) => ({
+    key: String(i),
+    label: String(i),
+    income: i * 100,
+    expense: 0,
+    opening: 0,
+    count: 1,
+    net: i * 100,
+  }));
+  const slices = distribution(groups, "income");
+  assert.equal(slices.length, 8);
+  assert(slices.at(-1).other);
+  assert.equal(
+    slices.reduce((n, g) => n + g.value, 0),
+    groups.reduce((n, g) => n + g.income, 0),
+  );
+  assert.deepEqual(distribution(groups, "expense"), []);
+});
+test("comparativo distingue subcategorias e médias incluem meses vazios", () => {
+  const matrix = monthlyComparison([
+    row,
+    {
+      ...row,
+      type: "expense",
+      amount_cents: 201,
+      subcategory_id: "sub",
+      subcategory_name: "Manutenção",
+    },
+  ]);
+  assert.equal(matrix.length, 3);
+  assert.equal(matrix.find((r) => r[3] === "Manutenção").at(-1), -2.01);
+  const averages = periodAverages([row], {
+    from: "2026-10-01",
+    to: "2026-12-31",
+  });
+  assert.equal(averages.months, 3);
+  assert.equal(averages.income, 3334);
+});
 test("contrato rejeita respostas incompletas e valores inválidos", () => {
   const data = {
     rows: [row],
-    position:null,
+    position: null,
     options: { accounts: [], ministries: [], categories: [], members: [] },
     member_access: true,
     snapshot: "x",

@@ -1,5 +1,17 @@
 # GMR Financeiro
 
+## Versão 0.5.0 - relatórios visuais e consulta por ministério
+
+- Relatórios: escolha Linhas, Rosca ou Barras. Linhas usam dias em períodos de até 62 dias e meses em períodos maiores, incluindo intervalos sem movimento. Rosca distribui entradas ou saídas positivas, com percentuais, sete grupos e Outros. Barras comparam resultados (inclusive negativos), até dez grupos. Todos os grupos permanecem nas tabelas. Clique em pontos/segmentos/legendas ou use Tab e Enter para detalhar.
+- Comparativo mensal por ministério, tipo, categoria e subcategoria. Saídas negativas, aberturas separadas por tipo. Médias mensais incluem meses sem movimento e períodos parciais. Observações do responsável são opcionais, limitadas a 2.000 caracteres e restritas à sessão; constam no PDF e Excel, sem alterar lançamentos.
+- PDF de prestação de contas: capa, identificação, período, resumo, gráficos, observações e seções mensais por ministério. Excel: Resumo, Lançamentos e Comparativo mensal. CSV contém dados detalhados, incluindo subcategoria. As exportações mantêm filtros, escopo e verificação de concorrência da versão anterior.
+- Perfil de sistema `system-ministry-reader` (Membro de Ministério): somente `dashboard.view`, `movements.view`, `boxes.view` e `categories.view`. Permite relatórios e exportações com a permissão de consulta de movimentações. Não permite identificação de contribuintes, consulta geral de membros, gerenciamento ou escritas financeiras, mesmo se forem tentadas por API. O servidor impede ampliar as ações desse perfil.
+- Cadastro, edição e aprovação com esse perfil exigem ao menos um ministério específico. Não permitem acesso geral nem caixas marcados `is_general`. O administrador pode identificar o caixa geral no cadastro de ministérios; essa identificação independe do nome. A migration identifica os nomes padrão já existentes. Alterações de vínculo invalidam sessões; classificar um caixa como geral tem efeito nas próximas consultas.
+- Escopo é aplicado em operações, saldos, dashboards, relatórios e exportações. Contas compartilhadas exibem somente valores dos ministérios autorizados; nomes de contas sem posições acessíveis não são retornados nos saldos desse perfil. Ausência de escopo nesse perfil é tratada como acesso a zero ministérios.
+- O rodapé usa `version` e `releaseTimestamp` (ISO com fuso) do package.json, fixos na compilação e exibidos com data e hora de Brasília. `releaseDate` é mantido por compatibilidade. Correções compatíveis avançam o último número (0.5.1); novas funções avançam o número do meio (0.6.0). A primeira versão estável é 1.0.0; após isso mudanças incompatíveis avançam a versão principal.
+
+Publicação: aplicar a migration aditiva **0008_ministry_reader.sql** antes do código novo (inclusive antes de push que dispare publicação automática), com backup prévio. Ela adiciona a identificação de caixa geral e o perfil, sem mudar permissões existentes, usuários ou registros financeiros. A versão anterior permanece compatível durante a transição. A seção 0.5.0 prevalece sobre os limites visuais e a identificação de versão descritos nas seções históricas abaixo.
+
 ## Relatórios interativos — versão 0.4.0
 
 Na Visão geral, **Saldo inicial** corresponde ao histórico anterior ao período e **Saldo final** ao histórico até a data final, incluindo saldos de abertura. Ambos respeitam a conta e o ministério selecionados. São exibidos quando não há filtros de categoria, tipo, forma de recebimento, membro ou detalhamento, pois esses recortes não representam o saldo financeiro completo.
